@@ -54,54 +54,50 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (widget.storage.cacheIsStale || co == null) await _fetch();
   }
 
-  Future<void> _fetch({bool isRefresh = false}) async {
-    if (isRefresh) setState(() => _refreshing = true);
-    try {
-      final results = await Future.wait([
-        IpoApiService.instance.fetchOpenIpos(),
-        IpoApiService.instance.fetchResultIpos(),
-      ]);
-      final openIpos = results[0];
-      final resultIpos = results[1];
+Future<void> _fetch({bool isRefresh = false}) async {
+  print("fetch called");
+ 
 
-      if (widget.storage.notificationsEnabled) {
-        final seen = widget.storage.seenIpoIds;
-        for (final ipo in openIpos) {
-          if (!seen.contains(ipo.id)) {
-            await NotificationService.instance.notifyNewIpo(ipo);
-            await widget.storage.markIpoSeen(ipo.id);
-          }
-        }
-        for (final ipo in resultIpos) {
-          final key = 'result_${ipo.id}';
-          if (!seen.contains(key)) {
-            await NotificationService.instance.notifyResultOut(ipo);
-            await widget.storage.markIpoSeen(key);
-          }
+  if (isRefresh) setState(() => _refreshing = true);
+  try {
+    final results = await Future.wait([
+      // fetchopenipos and fetchresultipos need Account object
+      //for each account in the device
+      IpoApiService.instance.fetchOpenIpos(),
+      IpoApiService.instance.fetchResultIpos(),
+    ]);
+    final openIpos = results[0];
+
+    if (widget.storage.notificationsEnabled) {
+      final seen = widget.storage.seenIpoIds;
+      for (final ipo in openIpos) {
+        if (!seen.contains(ipo.id)) {
+          await NotificationService.instance.notifyNewIpo(ipo);
+          await widget.storage.markIpoSeen(ipo.id);
         }
       }
+    } // ← close the if-block HERE, before cache and setState
 
-      await widget.storage.cacheOpenIpos(openIpos);
-      await widget.storage.cacheResultIpos(resultIpos);
-
-      if (mounted)
-        setState(() {
-          _openIpos = openIpos;
-          _resultIpos = resultIpos;
-          _initialLoad = false;
-          _refreshing = false;
-          _error = null;
-        });
-    } catch (e) {
-      if (mounted)
-        setState(() {
-          _error = e.toString();
-          _initialLoad = false;
-          _refreshing = false;
-        });
+    await widget.storage.cacheOpenIpos(openIpos);
+    if (mounted) {
+      setState(() {
+        _openIpos = openIpos;
+        _initialLoad = false;
+        _refreshing = false;
+        _error = null;
+      });
     }
+  } catch (e) {
+    if (mounted) {
+      setState(() {
+        _error = e.toString();
+        _initialLoad = false;
+        _refreshing = false;
+      });
+    }
+    
   }
-
+}
   List<Account> get _accounts => widget.storage.getAccounts();
   List<AllotedTrade> get _trades => widget.storage.getTrades();
 
@@ -115,6 +111,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     super.build(context);
     final fmtMoney = NumberFormat('#,##0.00', 'en_US');
     final trades = _trades;
+
 
     return Scaffold(
       backgroundColor: context.appBg,
@@ -166,6 +163,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       ),
                     ),
                     const SizedBox(height: 20),
+
 
                     // ── Open IPOs ────────────────────────────────────────
                     SectionHeader(

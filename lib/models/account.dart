@@ -21,6 +21,7 @@ class Account {
     this.isActive = true,
   });
 
+
   Account copyWith({
     String? id,
     String? name,

@@ -4,6 +4,7 @@ import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
 import 'services/storage_service.dart';
 import 'services/notification_service.dart';
+import 'services/ipo_api_service.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/accounts_screen.dart';
 import 'screens/bulk_apply_screen.dart';
@@ -21,6 +22,14 @@ void main() async {
   );
   final storage = await StorageService.getInstance();
   await NotificationService.instance.initialize();
+  
+  // ✅ NEW: Initialize the IPO API service with authentication
+  try {
+    await IpoApiService.initialize();
+    print('✅ IPO API Service initialized successfully');
+  } catch (e) {
+    print('❌ IPO API Service initialization failed: $e');
+  }
   
   // ✅ Detect system theme if user hasn't set a preference
   bool isDarkMode = storage.isDarkMode;
