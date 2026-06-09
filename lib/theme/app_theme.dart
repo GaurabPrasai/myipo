@@ -80,6 +80,11 @@ class AppTheme {
   static const Color darkErrorLight  = Color(0xFF2E1210);
   static const Color darkWarningLight= Color(0xFF2A1A05);
 
+  // ✅ CACHE: Build text themes ONCE at app start, reuse them
+  static late final TextTheme _lightTextTheme = _buildTextTheme(ink);
+  static late final TextTheme _darkTextTheme = _buildTextTheme(darkInk);
+
+  // ✅ Build text theme once - GoogleFonts I/O happens only once
   static TextTheme _buildTextTheme(Color color) =>
       GoogleFonts.dmSansTextTheme().copyWith(
         displayLarge: GoogleFonts.dmSans(fontSize: 32, fontWeight: FontWeight.w700, letterSpacing: -0.5, color: color),
@@ -105,12 +110,13 @@ class AppTheme {
         hintStyle: GoogleFonts.dmSans(fontSize: 14, color: hint),
       );
 
+  // ✅ Return CACHED light theme - no GoogleFonts I/O on theme switch
   static ThemeData get light => ThemeData(
     useMaterial3: true,
     brightness: Brightness.light,
     colorScheme: ColorScheme.fromSeed(seedColor: accent, brightness: Brightness.light, surface: surface),
     scaffoldBackgroundColor: bg,
-    textTheme: _buildTextTheme(ink),
+    textTheme: _lightTextTheme, // ✅ Use cached instance instead of _buildTextTheme(ink)
     appBarTheme: AppBarTheme(
       backgroundColor: bg, elevation: 0, scrolledUnderElevation: 0, centerTitle: false,
       titleTextStyle: GoogleFonts.dmSans(fontSize: 17, fontWeight: FontWeight.w600, color: ink),
@@ -148,12 +154,13 @@ class AppTheme {
     ),
   );
 
+  // ✅ Return CACHED dark theme - no GoogleFonts I/O on theme switch
   static ThemeData get dark => ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
     colorScheme: ColorScheme.fromSeed(seedColor: accent, brightness: Brightness.dark, surface: darkSurface),
     scaffoldBackgroundColor: darkBg,
-    textTheme: _buildTextTheme(darkInk),
+    textTheme: _darkTextTheme, // ✅ Use cached instance instead of _buildTextTheme(darkInk)
     appBarTheme: AppBarTheme(
       backgroundColor: darkBg, elevation: 0, scrolledUnderElevation: 0, centerTitle: false,
       titleTextStyle: GoogleFonts.dmSans(fontSize: 17, fontWeight: FontWeight.w600, color: darkInk),
