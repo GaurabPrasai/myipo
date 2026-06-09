@@ -138,7 +138,7 @@ class _SwipeBg extends StatelessWidget {
       decoration: BoxDecoration(
         color: context.appErrorLight,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: context.appError.withOpacity(0.2)),
+        border: Border.all(color: context.appError.withValues(alpha: 0.2)),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(Icons.delete_outline_rounded, size: 18, color: context.appError),
@@ -177,6 +177,11 @@ class _AccountTile extends StatelessWidget {
               Text(account.maskedBoid, style: TextStyle(
                 fontSize: 12, color: context.appInkMuted, fontFamily: 'monospace', letterSpacing: 0.5)),
             ])),
+            IconButton(
+              onPressed: onEdit,
+              icon: Icon(Icons.edit_outlined, size: 18, color: context.appInkMuted),
+              tooltip: 'Edit account',
+            ),
             ReorderableDragStartListener(
               index: index,
               child: Padding(
@@ -186,60 +191,7 @@ class _AccountTile extends StatelessWidget {
             ),
           ]),
         ),
-        FlatDivider(indent: 14),
-        // Details row — overflow-safe
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-          child: Row(children: [
-            // Chips with flexible width
-            _SafeChip(label: 'CRN', value: account.crn),
-            const SizedBox(width: 8),
-            _SafeChip(label: 'Bank', value: account.bankId),
-            const SizedBox(width: 8),
-            _SafeChip(label: 'Bank CRN', value: account.bankCrn),
-            const Spacer(),
-            // Edit button
-            TextButton(
-              onPressed: onEdit,
-              style: TextButton.styleFrom(
-                foregroundColor: context.appInkMuted,
-                textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: const Text('Edit'),
-            ),
-          ]),
-        ),
       ]),
-    );
-  }
-}
-
-/// Overflow-safe chip: truncates value with ellipsis if too long
-class _SafeChip extends StatelessWidget {
-  final String label;
-  final String value;
-  const _SafeChip({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return ConstrainedBox(
-      // Max width prevents any single chip from causing overflow
-      constraints: const BoxConstraints(maxWidth: 110),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-        decoration: BoxDecoration(
-          color: context.appSurfaceAlt,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('$label  ', style: TextStyle(fontSize: 9, color: context.appInkLight, fontWeight: FontWeight.w500)),
-          Flexible(child: Text(value,
-            style: TextStyle(fontSize: 10, color: context.appInk, fontWeight: FontWeight.w700),
-            overflow: TextOverflow.ellipsis, maxLines: 1)),
-        ]),
-      ),
     );
   }
 }

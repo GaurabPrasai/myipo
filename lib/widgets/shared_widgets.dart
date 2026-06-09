@@ -176,7 +176,7 @@ class SettingsRow extends StatelessWidget {
           Container(
             width: 34, height: 34,
             decoration: BoxDecoration(
-              color: (iconColor ?? context.appAccent).withOpacity(0.1),
+              color: (iconColor ?? context.appAccent).withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(icon, size: 18, color: iconColor ?? context.appAccent),

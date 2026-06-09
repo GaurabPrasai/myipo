@@ -207,7 +207,7 @@ class _TradeCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: context.appErrorLight,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: context.appError.withOpacity(0.2)),
+          border: Border.all(color: context.appError.withValues(alpha: 0.2)),
         ),
         child: Icon(Icons.delete_outline_rounded, color: context.appError, size: 20),
       ),

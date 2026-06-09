@@ -35,6 +35,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
   @override
   void initState() {
     super.initState();
+    _selectedAccounts.addAll(_accounts.map((a) => a.id));
     _loadIpos();
   }
 
@@ -45,6 +46,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       setState(() {
         _ipos = cached;
         _selectedIpo = cached.first;
+        _selectedAccounts.addAll(_accounts.map((a) => a.id));
         _loading = false;
       });
     }
@@ -57,6 +59,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
               !ipos.any((i) => i.id == _selectedIpo!.id)) {
             _selectedIpo = ipos.isNotEmpty ? ipos.first : null;
           }
+          _selectedAccounts.addAll(_accounts.map((a) => a.id));
           _loading = false;
           _error = null;
         });
@@ -337,8 +340,8 @@ class _ApplySummary extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: allOk
-              ? context.appSuccess.withOpacity(0.3)
-              : context.appWarning.withOpacity(0.3),
+              ? context.appSuccess.withValues(alpha: 0.3)
+              : context.appWarning.withValues(alpha: 0.3),
         ),
       ),
       child: Row(
@@ -437,8 +440,8 @@ class _AccountApplyTile extends StatelessWidget {
     Color? tileColor;
     if (result != null) {
       tileColor = result!.success
-          ? context.appSuccess.withOpacity(0.04)
-          : context.appError.withOpacity(0.04);
+          ? context.appSuccess.withValues(alpha: 0.04)
+          : context.appError.withValues(alpha: 0.04);
     }
 
     return Material(
@@ -571,7 +574,7 @@ class _IpoSelector extends StatelessWidget {
             color: selected
                 ? context.appAccent
                 : isUrgent
-                    ? context.appWarning.withOpacity(0.4)
+                    ? context.appWarning.withValues(alpha: 0.4)
                     : context.appBorder,
             width: selected ? 1.5 : 1,
           ),
@@ -631,7 +634,7 @@ class _IpoSelector extends StatelessWidget {
                   label: ipo.type,
                   color: selected ? context.appAccent : context.appInkMuted,
                   bgColor: selected
-                      ? context.appAccent.withOpacity(0.15)
+                      ? context.appAccent.withValues(alpha: 0.15)
                       : context.appSurfaceAlt,
                 ),
                 if (isUrgent) ...[

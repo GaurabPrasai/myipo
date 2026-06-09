@@ -13,6 +13,7 @@ class StorageService {
   static const _cachedResultIposKey= 'cached_result_ipos';
   static const _lastFetchKey       = 'last_fetch_ts';
   static const _darkModeKey        = 'dark_mode';
+  static const _darkModePreferenceSetKey = 'dark_mode_preference_set';
   static const _biometricKey       = 'biometric_enabled';
   static const _tradesKey          = 'portfolio_trades';
   static const _paymentMethodKey   = 'preferred_payment';
@@ -50,7 +51,12 @@ class StorageService {
 
   // ── Settings ───────────────────────────────────────────────────────────────
   bool get isDarkMode         => _prefs.getBool(_darkModeKey)    ?? false;
-  Future<void> setDarkMode(bool v) => _prefs.setBool(_darkModeKey, v);
+  bool hasDarkModePreference() => _prefs.getBool(_darkModePreferenceSetKey) ?? false;
+  
+  Future<void> setDarkMode(bool v) async {
+    await _prefs.setBool(_darkModeKey, v);
+    await _prefs.setBool(_darkModePreferenceSetKey, true);
+  }
 
   bool get biometricEnabled   => _prefs.getBool(_biometricKey)   ?? false;
   Future<void> setBiometric(bool v) => _prefs.setBool(_biometricKey, v);

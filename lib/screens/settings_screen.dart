@@ -105,7 +105,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final isDark   = context.watch<ThemeNotifier>().isDark;
     final notif    = s.notificationsEnabled;
     final biometric= s.biometricEnabled;
-    final payment  = s.preferredPayment;
 
     return Scaffold(
       backgroundColor: context.appBg,
@@ -210,55 +209,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-// ── Payment methods list ──────────────────────────────────────────────────────
-class _PaymentMethod {
-  final String id, name, subtitle, emoji;
-  const _PaymentMethod(this.id, this.name, this.subtitle, this.emoji);
-}
-
-const _paymentMethods = [
-  _PaymentMethod('esewa',       'eSewa',         'Digital wallet',          '🟢'),
-  _PaymentMethod('khalti',      'Khalti',         'Digital wallet',          '🟣'),
-  _PaymentMethod('connectips',  'ConnectIPS',     'NCHL payment gateway',    '🔵'),
-  _PaymentMethod('mobile_bank', 'Mobile Banking', 'Any Nepali bank app',     '🏦'),
-];
-
-class _PaymentRow extends StatelessWidget {
-  final _PaymentMethod method;
-  final bool selected;
-  final VoidCallback onTap;
-  const _PaymentRow({required this.method, required this.selected, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        child: Row(children: [
-          Text(method.emoji, style: const TextStyle(fontSize: 22)),
-          const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(method.name, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: context.appInk)),
-            Text(method.subtitle, style: TextStyle(fontSize: 12, color: context.appInkMuted)),
-          ])),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            width: 20, height: 20,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: selected ? context.appAccent : context.appBorder, width: 1.5),
-              color: selected ? context.appAccent : Colors.transparent,
-            ),
-            child: selected ? const Icon(Icons.check, size: 12, color: Colors.white) : null,
-          ),
-        ]),
-      ),
-    );
-  }
-}
-
-// ── Section wrapper ───────────────────────────────────────────────────────────
+// Section wrapper ───────────────────────────────────────────────────────────
 class _Section extends StatelessWidget {
   final String title;
   final List<Widget> children;

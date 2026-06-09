@@ -176,8 +176,13 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                 controller: _name,
                 hint: 'e.g. Ram Prasad Sharma',
                 textCapitalization: TextCapitalization.words,
-                validator: (v) =>
-                    (v ?? '').isEmpty ? 'Name is required' : null,
+                inputFormatters: [LengthLimitingTextInputFormatter(60)],
+                validator: (v) {
+                  final value = (v ?? '').trim();
+                  if (value.isEmpty) return 'Name is required';
+                  if (value.length < 2) return 'Name is too short';
+                  return null;
+                },
               ),
               const SizedBox(height: 14),
 
@@ -213,7 +218,10 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                   TextFormField(
                     controller: _boid,
                     keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(16),
+                    ],
                     maxLength: 16,
                     style: TextStyle(
                       fontSize: 14,
@@ -240,8 +248,17 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                 label: 'CRN',
                 controller: _crn,
                 hint: 'MeroShare CRN',
-                validator: (v) =>
-                    (v ?? '').isEmpty ? 'CRN is required' : null,
+                keyboardType: TextInputType.text,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9-]')),
+                  LengthLimitingTextInputFormatter(24),
+                ],
+                validator: (v) {
+                  final value = (v ?? '').trim();
+                  if (value.isEmpty) return 'CRN is required';
+                  if (value.length < 3) return 'CRN looks too short';
+                  return null;
+                },
               ),
               const SizedBox(height: 14),
 
@@ -261,6 +278,10 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     controller: _pin,
                     obscureText: !_showPin,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(8),
+                    ],
                     style: TextStyle(fontSize: 14, color: context.appInk),
                     decoration: InputDecoration(
                       hintText: '••••••',
@@ -276,8 +297,12 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                             setState(() => _showPin = !_showPin),
                       ),
                     ),
-                    validator: (v) =>
-                        (v ?? '').isEmpty ? 'PIN is required' : null,
+                    validator: (v) {
+                      final value = v ?? '';
+                      if (value.isEmpty) return 'PIN is required';
+                      if (value.length < 4) return 'PIN must be at least 4 digits';
+                      return null;
+                    },
                   ),
                 ],
               ),
@@ -336,8 +361,16 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                 label: 'Bank CRN',
                 controller: _bankCrn,
                 hint: 'Bank CRN for payment',
-                validator: (v) =>
-                    (v ?? '').isEmpty ? 'Bank CRN is required' : null,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9-]')),
+                  LengthLimitingTextInputFormatter(32),
+                ],
+                validator: (v) {
+                  final value = (v ?? '').trim();
+                  if (value.isEmpty) return 'Bank CRN is required';
+                  if (value.length < 3) return 'Bank CRN looks too short';
+                  return null;
+                },
               ),
               const SizedBox(height: 28),
 
@@ -375,6 +408,9 @@ class _Field extends StatelessWidget {
   final String? hint;
   final TextCapitalization textCapitalization;
   final String? Function(String?)? validator;
+  final TextInputType? keyboardType;
+  final List<TextInputFormatter>? inputFormatters;
+  final int? maxLength;
 
   const _Field({
     required this.label,
@@ -382,6 +418,9 @@ class _Field extends StatelessWidget {
     this.hint,
     this.textCapitalization = TextCapitalization.none,
     this.validator,
+    this.keyboardType,
+    this.inputFormatters,
+    this.maxLength,
   });
 
   @override
@@ -400,8 +439,11 @@ class _Field extends StatelessWidget {
         TextFormField(
           controller: controller,
           textCapitalization: textCapitalization,
+          keyboardType: keyboardType,
+          inputFormatters: inputFormatters,
+          maxLength: maxLength,
           style: TextStyle(fontSize: 14, color: context.appInk),
-          decoration: InputDecoration(hintText: hint),
+          decoration: InputDecoration(hintText: hint, counterText: ''),
           validator: validator,
         ),
       ],

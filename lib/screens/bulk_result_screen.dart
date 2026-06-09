@@ -98,8 +98,10 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     final totalShares = _results.values.fold(0, (s, r) => s + (r.allottedShares ?? 0));
     final accounts    = _accounts.where((a) => _selectedAccounts.contains(a.id)).toList();
 
-    showDialog(
+    showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
       builder: (ctx) => _ResultPopup(
         ipo: _selectedIpo!,
         results: _results,
@@ -183,10 +185,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
                             selectedCount: _selectedAccounts.length,
                             selectedIpo: _selectedIpo,
                             checking: _checking,
-                            hasResults: _results.isNotEmpty,
                             onCheck: _checkResults,
-                            onClear: () => setState(() => _results.clear()),
-                            onViewResults: _results.isNotEmpty ? _showResultPopup : null,
                           ),
                         ]),
     );
@@ -263,7 +262,7 @@ class _ResultRow extends StatelessWidget {
     Color? rowBg;
     if (result != null) {
       rowBg = result!.isAllotted
-          ? context.appSuccess.withOpacity(0.04)
+          ? context.appSuccess.withValues(alpha: 0.04)
           : Colors.transparent;
     }
 
@@ -334,12 +333,26 @@ class _ResultPopup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasWin = allotted > 0;
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-      child: Container(
-        decoration: BoxDecoration(color: context.appSurface, borderRadius: BorderRadius.circular(20)),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
+    final bottom = MediaQuery.of(context).padding.bottom;
+    return Container(
+      margin: const EdgeInsets.only(top: 80),
+      decoration: BoxDecoration(
+        color: context.appSurface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.only(bottom: bottom),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              margin: const EdgeInsets.symmetric(vertical: 12),
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: context.appBorder,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
           // Header
           Container(
             width: double.infinity,
@@ -413,14 +426,15 @@ class _ResultPopup extends StatelessWidget {
           // Close button
           Divider(height: 1, color: context.appBorder),
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: SizedBox(width: double.infinity, child: ElevatedButton(
               onPressed: () => Navigator.pop(context),
               style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
               child: const Text('Done'),
             )),
           ),
-        ]),
+          ]),
+        ),
       ),
     );
   }
@@ -493,7 +507,7 @@ class _IpoResultSelector extends StatelessWidget {
           const SizedBox(width: 8),
           TagChip(label: ipo.type,
             color: selected ? context.appAccent : context.appInkMuted,
-            bgColor: selected ? context.appAccent.withOpacity(0.15) : context.appSurfaceAlt),
+            bgColor: selected ? context.appAccent.withValues(alpha: 0.15) : context.appSurfaceAlt),
         ]),
       ),
     );
@@ -526,13 +540,11 @@ class _ProgressBar extends StatelessWidget {
 class _BottomBar extends StatelessWidget {
   final int selectedCount;
   final Ipo? selectedIpo;
-  final bool checking, hasResults;
-  final VoidCallback onCheck, onClear;
-  final VoidCallback? onViewResults;
+  final bool checking;
+  final VoidCallback onCheck;
 
   const _BottomBar({required this.selectedCount, required this.selectedIpo,
-    required this.checking, required this.hasResults,
-    required this.onCheck, required this.onClear, this.onViewResults});
+    required this.checking, required this.onCheck});
 
   @override
   Widget build(BuildContext context) {
@@ -546,29 +558,6 @@ class _BottomBar extends StatelessWidget {
       ),
       padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + bottom),
       child: Row(children: [
-        if (hasResults && !checking) ...[
-          OutlinedButton(
-            onPressed: onClear,
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-              side: BorderSide(color: context.appBorder),
-              foregroundColor: context.appInk,
-            ),
-            child: const Text('Clear'),
-          ),
-          const SizedBox(width: 8),
-          if (onViewResults != null)
-            OutlinedButton(
-              onPressed: onViewResults,
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                side: BorderSide(color: context.appAccent),
-                foregroundColor: context.appAccent,
-              ),
-              child: const Text('View Results'),
-            ),
-          const SizedBox(width: 8),
-        ],
         Expanded(child: ElevatedButton(
           onPressed: canCheck ? onCheck : null,
           style: ElevatedButton.styleFrom(
