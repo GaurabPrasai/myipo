@@ -64,9 +64,10 @@ Future<void> _fetch({bool isRefresh = false}) async {
       // fetchopenipos and fetchresultipos need Account object
       //for each account in the device
       IpoApiService.instance.fetchOpenIpos(),
-      IpoApiService.instance.fetchResultIpos(),
+      IpoApiService.instance.fetchResultIpos()
     ]);
     final openIpos = results[0];
+    final resultIpos = results[1];
 
     if (widget.storage.notificationsEnabled) {
       final seen = widget.storage.seenIpoIds;
@@ -76,12 +77,13 @@ Future<void> _fetch({bool isRefresh = false}) async {
           await widget.storage.markIpoSeen(ipo.id);
         }
       }
-    } // ← close the if-block HERE, before cache and setState
+    }
 
     await widget.storage.cacheOpenIpos(openIpos);
     if (mounted) {
       setState(() {
         _openIpos = openIpos;
+        _resultIpos = resultIpos;
         _initialLoad = false;
         _refreshing = false;
         _error = null;

@@ -21,7 +21,6 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   late final TextEditingController _boid;
   late final TextEditingController _crn;
   late final TextEditingController _pin;
-  late final TextEditingController _bankCrn;
   String _bankId = '';
   bool _saving = false;
   bool _showPin = false;
@@ -61,7 +60,6 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     _boid    = TextEditingController(text: a?.boid    ?? '');
     _crn     = TextEditingController(text: a?.crn     ?? '');
     _pin     = TextEditingController(text: a?.pin     ?? '');
-    _bankCrn = TextEditingController(text: a?.bankCrn ?? '');
     _bankId  = a?.bankId ?? '';
     // Trigger rebuild when BOID length changes (for live counter)
     _boid.addListener(() => setState(() {}));
@@ -73,7 +71,6 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     _boid.dispose();
     _crn.dispose();
     _pin.dispose();
-    _bankCrn.dispose();
     super.dispose();
   }
 
@@ -97,7 +94,6 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       boid:    _boid.text.trim(),
       crn:     _crn.text.trim(),
       pin:     _pin.text.trim(),
-      bankCrn: _bankCrn.text.trim(),
       bankId:  _bankId,
     );
     await widget.storage.saveAccount(account);
@@ -355,24 +351,6 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     (v == null || v.isEmpty) ? 'Select a bank' : null,
               ),
               const SizedBox(height: 14),
-
-              // ── Bank CRN ─────────────────────────────────────────────
-              _Field(
-                label: 'Bank CRN',
-                controller: _bankCrn,
-                hint: 'Bank CRN for payment',
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9-]')),
-                  LengthLimitingTextInputFormatter(32),
-                ],
-                validator: (v) {
-                  final value = (v ?? '').trim();
-                  if (value.isEmpty) return 'Bank CRN is required';
-                  if (value.length < 3) return 'Bank CRN looks too short';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 28),
 
               // ── Save button ──────────────────────────────────────────
               SizedBox(

@@ -6,7 +6,6 @@ class Account {
   final String boid; // 16-digit BOID
   final String crn;  // CRN number
   final String pin;  // MERO SHARE pin (stored locally only)
-  final String bankCrn; // Bank CRN for payment
   final String bankId;  // Bank identifier
   final bool isActive;
 
@@ -16,7 +15,6 @@ class Account {
     required this.boid,
     required this.crn,
     required this.pin,
-    required this.bankCrn,
     required this.bankId,
     this.isActive = true,
   });
@@ -38,7 +36,6 @@ class Account {
       boid: boid ?? this.boid,
       crn: crn ?? this.crn,
       pin: pin ?? this.pin,
-      bankCrn: bankCrn ?? this.bankCrn,
       bankId: bankId ?? this.bankId,
       isActive: isActive ?? this.isActive,
     );
@@ -50,7 +47,6 @@ class Account {
         'boid': boid,
         'crn': crn,
         'pin': pin,
-        'bankCrn': bankCrn,
         'bankId': bankId,
         'isActive': isActive,
       };
@@ -61,7 +57,6 @@ class Account {
         boid: json['boid'] as String,
         crn: json['crn'] as String,
         pin: json['pin'] as String,
-        bankCrn: json['bankCrn'] as String,
         bankId: json['bankId'] as String,
         isActive: json['isActive'] as bool? ?? true,
       );
