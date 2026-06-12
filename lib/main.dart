@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
 import 'services/storage_service.dart';
@@ -22,16 +23,17 @@ void main() async {
   );
   final storage = await StorageService.getInstance();
   await NotificationService.instance.initialize();
-  
-  // ✅ NEW: Initialize the IPO API service with authentication
+
+  // NEW: Initialize the IPO API service with authentication
   try {
+    await dotenv.load(fileName: ".env");
     await IpoApiService.initialize();
-    print('✅ IPO API Service initialized successfully');
+    print('IPO API Service initialized successfully');
   } catch (e) {
-    print('❌ IPO API Service initialization failed: $e');
+    print('IPO API Service initialization failed: $e');
   }
-  
-  // ✅ Detect system theme if user hasn't set a preference
+
+  // Detect system theme if user hasn't set a preference
   bool isDarkMode = storage.isDarkMode;
   if (!storage.hasDarkModePreference()) {
     // Use system brightness as default
@@ -40,7 +42,7 @@ void main() async {
     ).platformBrightness;
     isDarkMode = brightness == Brightness.dark;
   }
-  
+
   final themeNotifier = ThemeNotifier(isDarkMode);
 
   runApp(
@@ -51,7 +53,7 @@ void main() async {
   );
 }
 
-// ✅ OPTIMIZED: Use Selector to watch only themeMode, not entire tree
+// OPTIMIZED: Use Selector to watch only themeMode, not entire tree
 class NepseIpoApp extends StatelessWidget {
   final StorageService storage;
   const NepseIpoApp({super.key, required this.storage});
@@ -94,7 +96,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // ✅ Don't call Theme.of(context) here - not safe in initState!
+    // Don't call Theme.of(context) here - not safe in initState!
     // Let didChangeDependencies handle it
     if (widget.storage.biometricEnabled) {
       _unlock();
@@ -120,7 +122,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
     }
   }
 
-  // ✅ Only update SystemChrome when theme actually changes
+  // Only update SystemChrome when theme actually changes
   void _updateSystemUIStyle() {
     final brightness = Theme.of(context).brightness;
     SystemChrome.setSystemUIOverlayStyle(
@@ -139,7 +141,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
     );
   }
 
-  // ✅ Called when theme changes to update system UI
+  // Called when theme changes to update system UI
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
