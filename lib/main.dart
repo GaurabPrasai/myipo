@@ -28,6 +28,9 @@ void main() async {
   try {
     await dotenv.load(fileName: ".env");
     await IpoApiService.initialize();
+    // final webService = WebService();
+    // await webService.initializeHeadlessWebView();
+
     print('IPO API Service initialized successfully');
   } catch (e) {
     print('IPO API Service initialization failed: $e');

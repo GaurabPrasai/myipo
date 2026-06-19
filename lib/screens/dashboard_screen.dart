@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -8,6 +9,7 @@ import '../screens/portfolio_screen.dart';
 import '../services/ipo_api_service.dart';
 import '../services/notification_service.dart';
 import '../services/storage_service.dart';
+import '../services/headless_scraper.dart';
 import '../theme/app_theme.dart';
 import '../widgets/shared_widgets.dart';
 
@@ -51,56 +53,110 @@ class _DashboardScreenState extends State<DashboardScreen>
         _initialLoad = false;
       });
     }
-    if (widget.storage.cacheIsStale || co == null) await _fetch();
+
+    // Scrape and update automatically
+    await _scrapeHeadless();
+
+    // Also fetch open IPOs
+    try {
+      final openIpos = await IpoApiService.instance.fetchOpenIpos();
+      if (mounted) {
+        setState(() {
+          _openIpos = openIpos;
+        });
+        await widget.storage.cacheOpenIpos(openIpos);
+      }
+    } catch (e) {
+      // silent fail
+    }
   }
 
-Future<void> _fetch({bool isRefresh = false}) async {
-  print("fetch called");
- 
+  Future<void> _scrapeHeadless() async {
+    try {
+      final scrapedData = await HeadlessScraper.instance
+          .scrapeResultsHeadless();
+      final resultIpos = _convertScrapedDataToIpos(scrapedData);
 
-  if (isRefresh) setState(() => _refreshing = true);
-  try {
-    final results = await Future.wait([
-      // fetchopenipos and fetchresultipos need Account object
-      //for each account in the device
-      IpoApiService.instance.fetchOpenIpos(),
-      IpoApiService.instance.fetchResultIpos()
-    ]);
-    final openIpos = results[0];
-    final resultIpos = results[1];
+      if (mounted && resultIpos.isNotEmpty) {
+        setState(() {
+          _resultIpos = resultIpos;
+        });
+        await widget.storage.cacheResultIpos(resultIpos);
+      }
+    } catch (e) {
+      // Silent fail
+    }
+  }
 
-    if (widget.storage.notificationsEnabled) {
-      final seen = widget.storage.seenIpoIds;
-      for (final ipo in openIpos) {
-        if (!seen.contains(ipo.id)) {
-          await NotificationService.instance.notifyNewIpo(ipo);
-          await widget.storage.markIpoSeen(ipo.id);
+  List<Ipo> _convertScrapedDataToIpos(dynamic data) {
+    try {
+      // data is already parsed from scrapeFileUploaded()
+      if (data == null) return [];
+
+      final Map<String, dynamic> obj = data as Map<String, dynamic>;
+      final body = obj['body'] as Map<String, dynamic>?;
+      final companyShareList = body?['companyShareList'] as List? ?? [];
+
+      return companyShareList
+          .map(
+            (item) => Ipo(
+              id: item['id'].toString(),
+              companyName: item['name'] ?? '',
+              symbol: item['scrip'] ?? '',
+              type: 'IPO',
+              openDate: DateTime.now(),
+              closeDate: DateTime.now(),
+              sharePrice: 100.0,
+              minShares: 10,
+              status: 'result_out',
+              resultAvailable: item['isFileUploaded'] == true,
+            ),
+          )
+          .toList();
+    } catch (e) {
+      print('Error converting data: $e');
+      return [];
+    }
+  }
+
+  Future<void> _fetch({bool isRefresh = false}) async {
+    if (isRefresh) setState(() => _refreshing = true);
+    try {
+      // Open web scrape screen and wait for result
+      await _scrapeHeadless();
+      final openIpos = await IpoApiService.instance.fetchOpenIpos();
+
+      if (widget.storage.notificationsEnabled) {
+        final seen = widget.storage.seenIpoIds;
+        for (final ipo in openIpos) {
+          if (!seen.contains(ipo.id)) {
+            await NotificationService.instance.notifyNewIpo(ipo);
+            await widget.storage.markIpoSeen(ipo.id);
+          }
         }
       }
-    }
 
-    await widget.storage.cacheOpenIpos(openIpos);
-    if (mounted) {
-      setState(() {
-        _openIpos = openIpos;
-        _resultIpos = resultIpos;
-        _initialLoad = false;
-        _refreshing = false;
-        _error = null;
-      });
+      await widget.storage.cacheOpenIpos(openIpos);
+      if (mounted) {
+        setState(() {
+          _openIpos = openIpos;
+          // _resultIpos = resultIpos;
+          _initialLoad = false;
+          _refreshing = false;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _initialLoad = false;
+          _refreshing = false;
+        });
+      }
     }
-  } catch (e) {
-    if (mounted) {
-      setState(() {
-        _error = e.toString();
-        _initialLoad = false;
-        _refreshing = false;
-      });
-    }
-    
   }
-}
-  List<Account> get _accounts => widget.storage.getAccounts();
+
   List<AllotedTrade> get _trades => widget.storage.getTrades();
 
   double get _totalRevenue =>
@@ -113,7 +169,6 @@ Future<void> _fetch({bool isRefresh = false}) async {
     super.build(context);
     final fmtMoney = NumberFormat('#,##0.00', 'en_US');
     final trades = _trades;
-
 
     return Scaffold(
       backgroundColor: context.appBg,
@@ -166,7 +221,6 @@ Future<void> _fetch({bool isRefresh = false}) async {
                     ),
                     const SizedBox(height: 20),
 
-
                     // ── Open IPOs ────────────────────────────────────────
                     SectionHeader(
                       title: 'Open IPOs',
@@ -191,34 +245,25 @@ Future<void> _fetch({bool isRefresh = false}) async {
                     else
                       Column(
                         children: _openIpos
-                            .map((ipo) => _IpoCard(
-                                  ipo: ipo,
-                                  onTap: () => Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          PortfolioScreen(storage: widget.storage),
+                            .map(
+                              (ipo) => _IpoCard(
+                                ipo: ipo,
+                                onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => PortfolioScreen(
+                                      storage: widget.storage,
                                     ),
                                   ),
-                                ))
+                                ),
+                              ),
+                            )
                             .toList(),
                       ),
                     const SizedBox(height: 30),
 
                     // ── Results ──────────────────────────────────────────
-                    SectionHeader(
-                      title: 'Results',
-                      trailing: _resultIpos.isEmpty
-                          ? null
-                          : Text(
-                              _resultIpos.length.toString(),
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: context.appInkMuted,
-                              ),
-                            ),
-                    ),
+                    SectionHeader(title: 'Results'),
                     const SizedBox(height: 10),
                     if (_resultIpos.isEmpty)
                       EmptyState(
@@ -229,8 +274,21 @@ Future<void> _fetch({bool isRefresh = false}) async {
                     else
                       Column(
                         children: _resultIpos
+                            .take(4)
                             .map((ipo) => _ResultCard(ipo: ipo))
                             .toList(),
+                      ),
+
+                    if (_resultIpos.length > 4)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: TextButton(
+                          onPressed: () =>
+                              widget.onNavigate(2), // Navigate to Results tab
+                          child: Text(
+                            'View all ${_resultIpos.length} results →',
+                          ),
+                        ),
                       ),
                   ]),
                 ),
@@ -242,8 +300,11 @@ Future<void> _fetch({bool isRefresh = false}) async {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.error_outline_rounded,
-                          size: 48, color: context.appError),
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 48,
+                        color: context.appError,
+                      ),
                       const SizedBox(height: 12),
                       Text(
                         'Error loading IPOs',
@@ -256,7 +317,10 @@ Future<void> _fetch({bool isRefresh = false}) async {
                       const SizedBox(height: 6),
                       Text(
                         _error!,
-                        style: TextStyle(fontSize: 13, color: context.appInkMuted),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: context.appInkMuted,
+                        ),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 20),
@@ -307,8 +371,8 @@ class _RevenueCard extends StatelessWidget {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              context.appAccent.withOpacity(0.15),
-              context.appAccent.withOpacity(0.05),
+              context.appAccent.withValues(alpha: 0.15),
+              context.appAccent.withValues(alpha: 0.05),
             ],
           ),
           borderRadius: BorderRadius.circular(12),
@@ -328,8 +392,11 @@ class _RevenueCard extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
-                Icon(Icons.trending_up_rounded,
-                    size: 16, color: context.appAccent),
+                Icon(
+                  Icons.trending_up_rounded,
+                  size: 16,
+                  color: context.appAccent,
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -346,10 +413,7 @@ class _RevenueCard extends StatelessWidget {
               children: [
                 Text(
                   'ROI: ${roi.toStringAsFixed(2)}% • $tradeCount trades',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: context.appInkMuted,
-                  ),
+                  style: TextStyle(fontSize: 12, color: context.appInkMuted),
                 ),
               ],
             ),
@@ -416,8 +480,11 @@ class _IpoCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 12),
-              Icon(Icons.chevron_right_rounded,
-                  size: 20, color: context.appInkLight),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: context.appInkLight,
+              ),
             ],
           ),
         ),
@@ -464,8 +531,11 @@ class _ResultCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            Icon(Icons.check_circle_rounded,
-                size: 20, color: context.appSuccess),
+            Icon(
+              Icons.check_circle_rounded,
+              size: 20,
+              color: context.appSuccess,
+            ),
           ],
         ),
       ),
