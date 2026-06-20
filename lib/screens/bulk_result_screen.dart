@@ -57,6 +57,9 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     } catch (e) {
       print('Scraper failed: $e, falling back to API');
     }
+    if (mounted) {
+      setState(() => _loading = false);
+    }
   }
 
   List<Ipo> _convertScrapedDataToIpos(dynamic data) {
@@ -378,7 +381,7 @@ class _ResultTable extends StatelessWidget {
 
             return Column(
               children: [
-                FlatDivider(),
+                const FlatDivider(),
                 _ResultRow(
                   account: a,
                   selected: isSelected,

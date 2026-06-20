@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import '../models/account.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
 import '../screens/portfolio_screen.dart';
@@ -68,6 +67,10 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     } catch (e) {
       // silent fail
+    } finally {
+      if (mounted) {
+        setState(() => _initialLoad = false);
+      }
     }
   }
 
