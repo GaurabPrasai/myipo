@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import '../models/account.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
 import '../screens/portfolio_screen.dart';
@@ -67,27 +68,30 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     } catch (e) {
       // silent fail
-    } finally {
-      if (mounted) {
-        setState(() => _initialLoad = false);
-      }
     }
   }
 
   Future<void> _scrapeHeadless() async {
     try {
+      print('🔄 Starting scrape for results...');
       final scrapedData = await HeadlessScraper.instance
           .scrapeResultsHeadless();
+
       final resultIpos = _convertScrapedDataToIpos(scrapedData);
+      print('📊 Converted to ${resultIpos.length} IPOs');
 
       if (mounted && resultIpos.isNotEmpty) {
         setState(() {
           _resultIpos = resultIpos;
+          _error = null;
         });
         await widget.storage.cacheResultIpos(resultIpos);
+        print('✅ Results cached');
+      } else {
+        print('⚠️ No results from scraper');
       }
     } catch (e) {
-      // Silent fail
+      print('❌ Scraper failed: $e');
     }
   }
 

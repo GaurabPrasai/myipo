@@ -39,29 +39,6 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     _loadIpos();
   }
 
-  Future<void> _loadIpos() async {
-    // Try scraper first (fresh data)
-    try {
-      final scrapedData = await HeadlessScraper.instance
-          .scrapeResultsHeadless();
-      final resultIpos = _convertScrapedDataToIpos(scrapedData);
-      if (resultIpos.isNotEmpty) {
-        setState(() {
-          _ipos = resultIpos;
-          _selectedIpo = resultIpos.first;
-          _selectedAccounts.addAll(_accounts.map((a) => a.id));
-          _loading = false;
-        });
-        return; // Use scraped data, skip API call
-      }
-    } catch (e) {
-      print('Scraper failed: $e, falling back to API');
-    }
-    if (mounted) {
-      setState(() => _loading = false);
-    }
-  }
-
   List<Ipo> _convertScrapedDataToIpos(dynamic data) {
     try {
       if (data == null) return [];
@@ -89,6 +66,37 @@ class _BulkResultScreenState extends State<BulkResultScreen>
       print('Error converting scraped data: $e');
       return [];
     }
+  }
+  
+  Future<void> _loadIpos() async {
+    // Try scraper first (fresh data)
+    try {
+      print('🔄 Scraping results...');
+      final scrapedData = await HeadlessScraper.instance
+          .scrapeResultsHeadless();
+      final resultIpos = _convertScrapedDataToIpos(scrapedData);
+
+      if (resultIpos.isNotEmpty) {
+        print('✅ Got ${resultIpos.length} IPOs from scraper');
+        setState(() {
+          _ipos = resultIpos;
+          _selectedIpo = resultIpos.first;
+          _selectedAccounts.addAll(_accounts.map((a) => a.id));
+          _loading = false;
+          _error = null;
+        });
+        return;
+      }
+      print('⚠️ Scraper returned empty list');
+    } catch (e) {
+      print('❌ Scraper failed: $e');
+    }
+
+    // Fallback: Show error if both scraper and later API call fail
+    setState(() {
+      _loading = false;
+      _error = 'Could not load results';
+    });
   }
 
   void _toggleAccount(String id) {
@@ -381,7 +389,7 @@ class _ResultTable extends StatelessWidget {
 
             return Column(
               children: [
-                const FlatDivider(),
+                FlatDivider(),
                 _ResultRow(
                   account: a,
                   selected: isSelected,
@@ -566,7 +574,6 @@ class _ResultPopup extends StatelessWidget {
   Widget build(BuildContext context) {
     final hasWin = allotted > 0;
     final bottom = MediaQuery.of(context).padding.bottom;
-
     return Container(
       margin: const EdgeInsets.only(top: 80),
       decoration: BoxDecoration(
@@ -579,7 +586,6 @@ class _ResultPopup extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Handle
               Container(
                 margin: const EdgeInsets.symmetric(vertical: 12),
                 width: 38,
@@ -589,8 +595,7 @@ class _ResultPopup extends StatelessWidget {
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-
-              // Header with emoji & title
+              // Header
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(20),
@@ -606,13 +611,13 @@ class _ResultPopup extends StatelessWidget {
                   children: [
                     Text(
                       hasWin ? '🎉' : '😔',
-                      style: const TextStyle(fontSize: 44),
+                      style: const TextStyle(fontSize: 36),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
                     Text(
                       hasWin ? 'Congratulations!' : 'Better Luck Next Time',
                       style: TextStyle(
-                        fontSize: 20,
+                        fontSize: 18,
                         fontWeight: FontWeight.w800,
                         color: hasWin ? context.appSuccess : context.appInk,
                       ),
@@ -621,7 +626,7 @@ class _ResultPopup extends StatelessWidget {
                     Text(
                       ipo.companyName,
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: 13,
                         color: hasWin
                             ? context.appSuccess
                             : context.appInkMuted,
@@ -632,26 +637,26 @@ class _ResultPopup extends StatelessWidget {
                 ),
               ),
 
-              // Summary stats
+              // Summary counts
               Padding(
                 padding: const EdgeInsets.all(20),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    _ResultStat(
+                    _PopupStat(
                       label: 'Allotted',
                       value: '$allotted',
                       color: context.appSuccess,
                     ),
-                    Container(width: 1, height: 40, color: context.appBorder),
-                    _ResultStat(
+                    Container(width: 1, height: 36, color: context.appBorder),
+                    _PopupStat(
                       label: 'Not Allotted',
                       value: '$notAllotted',
                       color: context.appInkMuted,
                     ),
                     if (totalShares > 0) ...[
-                      Container(width: 1, height: 40, color: context.appBorder),
-                      _ResultStat(
+                      Container(width: 1, height: 36, color: context.appBorder),
+                      _PopupStat(
                         label: 'Total Shares',
                         value: '$totalShares',
                         color: context.appAccent,
@@ -661,97 +666,78 @@ class _ResultPopup extends StatelessWidget {
                 ),
               ),
 
-              // Per-account results
-              if (accounts.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: context.appSurfaceAlt,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Column(
-                      children: accounts.map((a) {
-                        final r = results[a.id];
-                        if (r == null) return const SizedBox.shrink();
-
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          child: Row(
-                            children: [
-                              AppAvatar(name: a.name, size: 32),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      a.name,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: context.appInk,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    Text(
-                                      a.maskedBoid,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: context.appInkMuted,
-                                        fontFamily: 'monospace',
-                                      ),
-                                    ),
-                                  ],
+              // Per-account breakdown
+              if (accounts.isNotEmpty) ...[
+                Divider(height: 1, color: context.appBorder),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  child: Column(
+                    children: accounts.map((a) {
+                      final r = results[a.id];
+                      if (r == null) return const SizedBox.shrink();
+                      final allot = r.isAllotted;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        child: Row(
+                          children: [
+                            AppAvatar(name: a.name, size: 32),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                a.name,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: context.appInk,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: allot
+                                    ? context.appSuccessLight
+                                    : context.appSurfaceAlt,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                allot
+                                    ? '✓  ${r.allottedShares} shares'
+                                    : '✗  Not allotted',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: allot
+                                      ? context.appSuccess
+                                      : context.appInkMuted,
                                 ),
                               ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: r.isAllotted
-                                      ? context.appSuccessLight
-                                      : context.appErrorLight,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  r.isAllotted
-                                      ? '✓ ${r.allottedShares} shares'
-                                      : '✗ Not allotted',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: r.isAllotted
-                                        ? context.appSuccess
-                                        : context.appError,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                    ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
                   ),
                 ),
-
-              const SizedBox(height: 20),
+              ],
 
               // Close button
+              Divider(height: 1, color: context.appBorder),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                 child: SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
                     onPressed: () => Navigator.pop(context),
                     style: ElevatedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
+                      minimumSize: const Size.fromHeight(46),
                     ),
                     child: const Text('Done'),
                   ),
@@ -765,10 +751,10 @@ class _ResultPopup extends StatelessWidget {
   }
 }
 
-class _ResultStat extends StatelessWidget {
+class _PopupStat extends StatelessWidget {
   final String label, value;
   final Color color;
-  const _ResultStat({
+  const _PopupStat({
     required this.label,
     required this.value,
     required this.color,
@@ -780,13 +766,13 @@ class _ResultStat extends StatelessWidget {
       Text(
         value,
         style: TextStyle(
-          fontSize: 22,
+          fontSize: 24,
           fontWeight: FontWeight.w800,
           color: color,
           height: 1,
         ),
       ),
-      const SizedBox(height: 4),
+      const SizedBox(height: 3),
       Text(label, style: TextStyle(fontSize: 11, color: context.appInkMuted)),
     ],
   );

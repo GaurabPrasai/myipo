@@ -3,6 +3,8 @@ import 'package:http/http.dart' as http;
 import 'dart:convert';
 import '../models/account.dart';
 import '../models/ipo.dart';
+import '../capitals.dart';
+
 
 class IpoApiService {
   static IpoApiService? _instance;
@@ -18,6 +20,8 @@ class IpoApiService {
       await _instance!._setToken();
     }
   }
+
+
 
   /// Logs in and returns the Bearer token from the Authorization header.
   Future<String> _setToken({Account? account}) async {

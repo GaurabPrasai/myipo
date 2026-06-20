@@ -104,8 +104,10 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) =>
-          _ConfirmSheet(ipo: _selectedIpo!, count: _selectedAccounts.length),
+      builder: (_) => _ConfirmSheet(
+        ipo: _selectedIpo!,
+        count: _selectedAccounts.length,
+      ),
     );
     if (confirm != true || !mounted) return;
 
@@ -116,9 +118,8 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       _doneCount = 0;
     });
 
-    final accounts = _accounts
-        .where((a) => _selectedAccounts.contains(a.id))
-        .toList();
+    final accounts =
+        _accounts.where((a) => _selectedAccounts.contains(a.id)).toList();
     for (final account in accounts) {
       final result = await IpoApiService.instance.applyIpo(
         account: account,
@@ -144,7 +145,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
   }
 
   int get _successCount => _results.values.where((r) => r.success).length;
-  int get _failCount => _results.values.where((r) => !r.success).length;
+  int get _failCount    => _results.values.where((r) => !r.success).length;
 
   @override
   Widget build(BuildContext context) {
@@ -169,112 +170,120 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       body: _loading
           ? const Center(child: AppSpinner(size: 28))
           : _error != null && _ipos.isEmpty
-          ? EmptyState(
-              icon: Icons.wifi_off_rounded,
-              title: 'Could not load IPOs',
-              subtitle: 'Check your connection and retry',
-              action: ElevatedButton(
-                onPressed: _loadIpos,
-                child: const Text('Retry'),
-              ),
-            )
-          : _ipos.isEmpty
-          ? const EmptyState(
-              icon: Icons.inbox_outlined,
-              title: 'No IPOs open',
-              subtitle: 'Check back when a new IPO opens',
-            )
-          : accounts.isEmpty
-          ? const EmptyState(
-              icon: Icons.person_outline_rounded,
-              title: 'No accounts added',
-              subtitle:
-                  'Go to Accounts tab and add your MeroShare accounts first',
-            )
-          : Column(
-              children: [
-                // Progress bar when applying
-                if (_applying)
-                  _ProgressBar(
-                    done: _doneCount,
-                    total: _selectedAccounts.length,
+              ? EmptyState(
+                  icon: Icons.wifi_off_rounded,
+                  title: 'Could not load IPOs',
+                  subtitle: 'Check your connection and retry',
+                  action: ElevatedButton(
+                    onPressed: _loadIpos,
+                    child: const Text('Retry'),
                   ),
+                )
+              : _ipos.isEmpty
+                  ? const EmptyState(
+                      icon: Icons.inbox_outlined,
+                      title: 'No IPOs open',
+                      subtitle: 'Check back when a new IPO opens',
+                    )
+                  : accounts.isEmpty
+                      ? const EmptyState(
+                          icon: Icons.person_outline_rounded,
+                          title: 'No accounts added',
+                          subtitle:
+                              'Go to Accounts tab and add your MeroShare accounts first',
+                        )
+                      : Column(
+                          children: [
+                            // Progress bar when applying
+                            if (_applying)
+                              _ProgressBar(
+                                done: _doneCount,
+                                total: _selectedAccounts.length,
+                              ),
 
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // ── Result summary ──────────────────
-                        if (_results.isNotEmpty && !_applying)
-                          _ApplySummary(
-                            success: _successCount,
-                            failed: _failCount,
-                          ),
-                        if (_results.isNotEmpty && !_applying)
-                          const SizedBox(height: 20),
+                            Expanded(
+                              child: SingleChildScrollView(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    // ── Result summary ──────────────────
+                                    if (_results.isNotEmpty && !_applying)
+                                      _ApplySummary(
+                                        success: _successCount,
+                                        failed: _failCount,
+                                      ),
+                                    if (_results.isNotEmpty && !_applying)
+                                      const SizedBox(height: 20),
 
-                        // ── IPO selector ─────────────────────
-                        const SectionHeader(title: 'Select IPO'),
-                        const SizedBox(height: 10),
-                        ..._ipos.map(
-                          (ipo) => Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: _IpoSelector(
-                              ipo: ipo,
-                              selected: _selectedIpo?.id == ipo.id,
-                              onTap: _applying
-                                  ? null
-                                  : () => setState(() => _selectedIpo = ipo),
-                            ),
-                          ),
-                        ),
+                                    // ── IPO selector ─────────────────────
+                                    const SectionHeader(title: 'Select IPO'),
+                                    const SizedBox(height: 10),
+                                    ..._ipos.map((ipo) => Padding(
+                                          padding:
+                                              const EdgeInsets.only(bottom: 8),
+                                          child: _IpoSelector(
+                                            ipo: ipo,
+                                            selected:
+                                                _selectedIpo?.id == ipo.id,
+                                            onTap: _applying
+                                                ? null
+                                                : () => setState(
+                                                    () => _selectedIpo = ipo),
+                                          ),
+                                        )),
 
-                        const SizedBox(height: 20),
+                                    const SizedBox(height: 20),
 
-                        // ── Accounts ──────────────────────────
-                        SectionHeader(
-                          title: 'Accounts',
-                          trailing: GestureDetector(
-                            onTap: _applying ? null : _toggleAll,
-                            child: Text(
-                              allSelected ? 'Deselect All' : 'Select All',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: _applying
-                                    ? context.appInkLight
-                                    : context.appAccent,
+                                    // ── Accounts ──────────────────────────
+                                    SectionHeader(
+                                      title: 'Accounts',
+                                      trailing: GestureDetector(
+                                        onTap: _applying ? null : _toggleAll,
+                                        child: Text(
+                                          allSelected
+                                              ? 'Deselect All'
+                                              : 'Select All',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: _applying
+                                                ? context.appInkLight
+                                                : context.appAccent,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    _AccountList(
+                                      accounts: accounts,
+                                      selected: _selectedAccounts,
+                                      results: _results,
+                                      applying: _applying,
+                                      onToggle: _applying
+                                          ? null
+                                          : _toggleAccount,
+                                    ),
+                                    const SizedBox(height: 100),
+                                  ],
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        _AccountList(
-                          accounts: accounts,
-                          selected: _selectedAccounts,
-                          results: _results,
-                          applying: _applying,
-                          onToggle: _applying ? null : _toggleAccount,
-                        ),
-                        const SizedBox(height: 100),
-                      ],
-                    ),
-                  ),
-                ),
 
-                // ── Bottom action bar ──────────────────────
-                _BottomBar(
-                  selectedCount: _selectedAccounts.length,
-                  selectedIpo: _selectedIpo,
-                  applying: _applying,
-                  hasResults: _results.isNotEmpty,
-                  onApply: _applyAll,
-                  onClear: () => setState(() => _results.clear()),
-                ),
-              ],
-            ),
+                            // ── Bottom action bar ──────────────────────
+                            _BottomBar(
+                              selectedCount: _selectedAccounts.length,
+                              selectedIpo: _selectedIpo,
+                              applying: _applying,
+                              hasResults: _results.isNotEmpty,
+                              onApply: _applyAll,
+                              onClear: () =>
+                                  setState(() => _results.clear()),
+                            ),
+                          ],
+                        ),
     );
   }
 }
@@ -305,7 +314,8 @@ class _ProgressBar extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 'Applying $done of $total...',
-                style: TextStyle(fontSize: 12, color: context.appInkMuted),
+                style: TextStyle(
+                    fontSize: 12, color: context.appInkMuted),
               ),
             ],
           ),
@@ -388,8 +398,7 @@ class _AccountList extends StatelessWidget {
           final account = e.value;
           final isSelected = selected.contains(account.id);
           final result = results[account.id];
-          final isLoading =
-              applying &&
+          final isLoading = applying &&
               !results.containsKey(account.id) &&
               selected.contains(account.id);
 
@@ -451,10 +460,10 @@ class _AccountApplyTile extends StatelessWidget {
                 width: 20,
                 height: 20,
                 decoration: BoxDecoration(
-                  color: selected ? context.appAccent : Colors.transparent,
+                  color: selected ? context.appInk : Colors.transparent,
                   borderRadius: BorderRadius.circular(5),
                   border: Border.all(
-                    color: selected ? context.appAccent : context.appBorder,
+                    color: selected ? context.appInk : context.appBorder,
                     width: 1.5,
                   ),
                 ),
@@ -475,17 +484,14 @@ class _AccountApplyTile extends StatelessWidget {
                     Text(
                       account.name,
                       style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: context.appInk,
-                      ),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: context.appInk),
                     ),
                     Text(
                       account.maskedBoid,
                       style: TextStyle(
-                        fontSize: 11,
-                        color: context.appInkMuted,
-                      ),
+                          fontSize: 11, color: context.appInkMuted),
                     ),
                   ],
                 ),
@@ -545,7 +551,11 @@ class _IpoSelector extends StatelessWidget {
   final bool selected;
   final VoidCallback? onTap;
 
-  const _IpoSelector({required this.ipo, required this.selected, this.onTap});
+  const _IpoSelector({
+    required this.ipo,
+    required this.selected,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -564,8 +574,8 @@ class _IpoSelector extends StatelessWidget {
             color: selected
                 ? context.appAccent
                 : isUrgent
-                ? context.appWarning.withValues(alpha: 0.4)
-                : context.appBorder,
+                    ? context.appWarning.withValues(alpha: 0.4)
+                    : context.appBorder,
             width: selected ? 1.5 : 1,
           ),
         ),
@@ -683,10 +693,8 @@ class _BottomBar extends StatelessWidget {
               child: OutlinedButton(
                 onPressed: onClear,
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 13,
-                  ),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
                 ),
                 child: const Text('Clear'),
               ),
@@ -698,12 +706,10 @@ class _BottomBar extends StatelessWidget {
                 key: ValueKey(canApply),
                 onPressed: canApply ? onApply : null,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: canApply
-                      ? context.appAccent
-                      : context.appSurfaceAlt,
-                  foregroundColor: canApply
-                      ? Colors.white
-                      : context.appInkLight,
+                  backgroundColor:
+                      canApply ? context.appInk : context.appSurfaceAlt,
+                  foregroundColor:
+                      canApply ? Colors.white : context.appInkLight,
                   minimumSize: const Size.fromHeight(48),
                 ),
                 child: applying
@@ -743,11 +749,7 @@ class _ConfirmSheet extends StatelessWidget {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       padding: EdgeInsets.fromLTRB(
-        24,
-        0,
-        24,
-        24 + MediaQuery.of(context).padding.bottom,
-      ),
+          24, 0, 24, 24 + MediaQuery.of(context).padding.bottom),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -764,10 +766,8 @@ class _ConfirmSheet extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 4),
-          const Text(
-            'Confirm',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-          ),
+          const Text('Confirm',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 12),
 
           // Summary card
@@ -786,9 +786,8 @@ class _ConfirmSheet extends StatelessWidget {
                 _ConfirmRow(label: 'Type', value: ipo.type),
                 const SizedBox(height: 8),
                 _ConfirmRow(
-                  label: 'Share price',
-                  value: 'Rs. ${ipo.sharePrice.toStringAsFixed(0)}',
-                ),
+                    label: 'Share price',
+                    value: 'Rs. ${ipo.sharePrice.toStringAsFixed(0)}'),
                 const SizedBox(height: 8),
                 _ConfirmRow(label: 'Accounts', value: '$count'),
                 const Padding(
@@ -832,18 +831,16 @@ class _ConfirmRow extends StatelessWidget {
   final String label;
   final String value;
   final bool bold;
-  const _ConfirmRow({
-    required this.label,
-    required this.value,
-    this.bold = false,
-  });
+  const _ConfirmRow(
+      {required this.label, required this.value, this.bold = false});
 
   @override
   Widget build(BuildContext context) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: TextStyle(fontSize: 13, color: context.appInkMuted)),
+        Text(label,
+            style: TextStyle(fontSize: 13, color: context.appInkMuted)),
         Text(
           value,
           style: TextStyle(
@@ -868,9 +865,7 @@ class _Avatar extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: context.appSurfaceAlt,
-        shape: BoxShape.circle,
-      ),
+          color: context.appSurfaceAlt, shape: BoxShape.circle),
       alignment: Alignment.center,
       child: Text(
         name.isNotEmpty ? name[0].toUpperCase() : '?',
