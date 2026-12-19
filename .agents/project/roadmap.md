@@ -1,0 +1,84 @@
+# `myipo` Implementation Roadmap
+
+Work through sprints in order unless explicitly redirected. Mark items `[x]` and update `architecture.md` as each lands.
+
+---
+
+## Sprint 1 — Critical Bug Fixes & Security Hardening (Do First)
+*Goal: Make multi-account usage actually work safely and eliminate plaintext secrets / known UI bugs.*
+
+- [ ] **Multi-account auth & remove `.env` asset leak**
+  - Update `lib/models/account.dart` and `lib/widgets/account_form_sheet.dart` to store per-account `dpClientId`, `username`, and `password`.
+  - Replace hardcoded 20-bank dropdown with searchable DP picker backed by `GET /meroShare/capital/` (falling back to `lib/capitals.dart` offline) and resolve linked C-ASBA bank dynamically via `GET /meroShare/bank/` after login.
+  - Refactor `lib/services/ipo_api_service.dart` `_setToken()` to authenticate using the passed `Account` instead of hardcoded `'clientId': "146"` and `.env` `USERNAME`/`PASSWORD`.
+  - Remove `.env` from `pubspec.yaml` `assets:`.
+- [ ] **Fix 19-digit `demat` payload bug**
+  - Fetch valid 16-digit `demat` and 8-digit `boid` from `GET /meroShare/ownDetail/` during account verification/save and validate both formats explicitly instead of building `'130${account.boid}'`.
+- [ ] **Encrypt credentials at rest**
+  - Add `flutter_secure_storage` (Android Keystore AES-GCM) for `password`, `crn`, and `pin` keyed by `account.id`.
+  - Keep only non-secret display metadata (label, DP name, masked BOID, active flag) in `SharedPreferences` / encrypted local DB.
+  - Provide clean migration for any existing plaintext `nepse_accounts` entries.
+- [ ] **Fix existing UI & calculation bugs**
+  - `lib/screens/dashboard_screen.dart`: tapping an Open IPO card navigates to `BulkApplyScreen` with that IPO pre-selected (currently opens `PortfolioScreen`).
+  - `lib/screens/dashboard_screen.dart`: fix `_RevenueCard` ROI to divide realized profit by *sold-trade* cost basis instead of unsold invested cost (handle divide-by-zero).
+  - `lib/screens/bulk_apply_screen.dart`: wire a real "Retry Failed" button / per-account retry action matching the summary hint.
+- [ ] **Trim unused heavy dependencies**
+  - Audit and remove unused `dio`, `dio_cookie_manager`, `cookie_jar`, and `google_mlkit_text_recognition` from `pubspec.yaml`.
+- [ ] **Verification:** `flutter pub get`, `flutter analyze`, unit tests for `Account` serialization, BOID/DEMAT validation, and ROI math.
+
+---
+
+## Sprint 2 — Production-Grade Bulk Apply & Two-Tier Result Checker
+*Goal: Reliable, resumable bulk operations and accurate allotment checking without ML bloat.*
+
+- [ ] **Per-account token cache, expiry flags & WAF handling (`IpoApiService`)**
+  - Cache JWTs **in RAM only** keyed by `"{dpClientId}|{username}"` with a `2.5 min` (`150,000 ms`) TTL.
+  - Parse `passwordExpired`, `accountExpired`, and `dematExpired` from `/meroShare/auth/` and surface clear status badges in `AccountsScreen` and `BulkApplyScreen`.
+  - Detect CDSC WAF HTML responses (`<html`, `tspd`, `request rejected`, `go.cdsc`) cleanly, pause/retry once, and show actionable error text instead of JSON parse exceptions.
+- [ ] **Resilient sequential bulk apply queue (`BulkApplyScreen`)**
+  - Make `appliedKitta` configurable per IPO and per account (replacing hardcoded `'10'`) so FPOs, Right Shares, Mutual Funds, and Debentures work.
+  - Run sequential 1-by-1 submissions with a `2.5s–3.5s` jittered delay between accounts.
+  - Add pause/cancel/resume controls backed by a persisted encrypted local apply journal.
+  - Run pre-flight `customerType/{companyShareId}/{demat}` eligibility checks to flag already-applied/ineligible accounts before submitting.
+- [ ] **Two-tier result checker (`BulkResultScreen`)**
+  - Stop mixing `iporesult.cdsc.com.np` IDs into MeroShare `active/search/`.
+  - **Tier 1 (Saved MeroShare Accounts — No CAPTCHA):** Fetch applied/published issues via `applicantForm/active/search/` -> `report/detail/{formId}` per account, and add a 1-tap **"Add Allotted to Portfolio"** action creating `AllotedTrade` entries.
+  - **Tier 2 (BOID-Only Guest Check):** Use `iporesult.cdsc.com.np` only for guest/BOID-only quick checks with a streamlined manual CAPTCHA entry modal (no LiteRT/ONNX models).
+- [ ] **Verification:** Mocked unit tests for auth TTL cache, expiry flags, WAF detection, sequential queue/resume, and Tier 1 result parsing (`ALLOTED` spelling).
+
+---
+
+## Sprint 3 — Cloudflare Worker Backend & Real Push Notifications
+*Goal: Deliver reliable background alerts and decouple the app from brittle third-party scrapers.*
+
+- [ ] **Cloudflare Worker normalized feed API (KV/D1 cached)**
+  - `GET /v1/issues` — normalized `open`, `upcoming`, `closed`, `result_out` issues across IPO, FPO, Right Share, Mutual Fund, Debenture, and Auction (dates, price, min units, subscription ratio).
+  - `GET /v1/calendar` — NEPSE holidays, IPO/book-close/AGM dates, promoter lock-in unlocks.
+  - `GET /v1/market/ltp` *(optional)* — cached scrip LTPs for unrealized portfolio P&L.
+- [ ] **Cloudflare Cron -> FCM HTTP v1 push pipeline**
+  - Cron detects state transitions (`upcoming -> open`, `closes_in_24h`, `result_published`) and dispatches FCM topic messages (`ipo_open`, `ipo_closing`, `ipo_result`) with deep-link `issueId`.
+- [ ] **Flutter FCM & Android manifest integration**
+  - Integrate `firebase_messaging` and subscribe to user-selected alert topics.
+  - Add `POST_NOTIFICATIONS` and `RECEIVE_BOOT_COMPLETED` to `android/app/src/main/AndroidManifest.xml` and handle notification taps cleanly (routing to the matching IPO / Result screen).
+
+---
+
+## Sprint 4 — High-Value Differentiators & Release Polish (v1 -> v2)
+*Goal: Ship standout features cleanly and harden the app for Play Store / production release.*
+
+- [ ] **Account health & EDIS**
+  - MeroShare / Demat / Password expiry countdowns + in-app `POST /meroShare/changePassword/` (enforcing MeroShare rules).
+  - **EDIS Center** (`GET /EDIS/statusName/`, `POST /EDIS/transfer/active/`, `/report/search/`) with local settlement deadline reminders.
+- [ ] **Portfolio sync, C-ASBA balance & encrypted backup**
+  - Sync real holdings via `POST /meroShareView/myPortfolio/` + WACC/CGT calculators.
+  - Optional per-account C-ASBA bank balance tracker for pre-apply sufficiency warnings.
+  - Passphrase-encrypted local backup/restore (`PBKDF2`/`Argon2id` + `AES-256-GCM` JSON export) + CSV family BOID import/export.
+- [ ] **Home-screen widget (`home_widget`)**
+  - Compact `Open Now & Upcoming IPOs` Android widget powered by cached `/v1/issues` (zero credentials needed).
+- [ ] **Android release hardening**
+  - Replace `com.example.myipo` `applicationId` in `android/app/build.gradle.kts` and configure real release signing.
+  - Set `android:allowBackup="false"` and add `res/xml/network_security_config.xml` (`cleartextTrafficPermitted="false"`, optional CDSC SPKI pins with rotation dates).
+  - Harden `AppLockGate` with a configurable background grace timeout (e.g., 30s) and re-auth before revealing passwords/PINs or exporting backups.
+  - Build and test release artifact with `--obfuscate --split-debug-info=build/symbols`.
+- [ ] **Future v2 candidates (keep out of MVP)**
+  - Watchlist + custom price alerts (Worker Cron -> FCM), lightweight OHLCV charts (TradingView Lightweight Charts), dividend history & promoter lock-in tracker, optional Google Play Billing strictly for server-costly features.
