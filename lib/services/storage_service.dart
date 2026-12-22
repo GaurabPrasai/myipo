@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account.dart';
 import '../models/apply_journal.dart';
+import '../models/calendar_event.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
 
@@ -26,7 +27,9 @@ class StorageService extends ChangeNotifier {
   static const _notifEnabledKey = 'notif_enabled';
   static const _seenIpoIdsKey = 'seen_ipo_ids';
   static const _cachedOpenIposKey = 'cached_open_ipos';
+  static const _cachedUpcomingIposKey = 'cached_upcoming_ipos';
   static const _cachedResultIposKey = 'cached_result_ipos';
+  static const _cachedCalendarKey = 'cached_calendar_events';
   static const _cachedCapitalsKey = 'cached_capitals';
   static const _lastFetchKey = 'last_fetch_ts';
   static const _darkModeKey = 'dark_mode';
@@ -282,9 +285,43 @@ class StorageService extends ChangeNotifier {
     await _prefs.setInt(_lastFetchKey, DateTime.now().millisecondsSinceEpoch);
   }
 
+  List<Ipo>? getCachedUpcomingIpos() {
+    final raw = _readIpoList(_cachedUpcomingIposKey);
+    if (raw == null) return null;
+    return Ipo.filterUpcomingAt(raw, DateTime.now());
+  }
+
+  Future<void> cacheUpcomingIpos(List<Ipo> ipos) async {
+    final upcoming = Ipo.filterUpcomingAt(ipos, DateTime.now());
+    await _writeIpoList(_cachedUpcomingIposKey, upcoming);
+  }
+
   List<Ipo>? getCachedResultIpos() => _readIpoList(_cachedResultIposKey);
   Future<void> cacheResultIpos(List<Ipo> ipos) =>
       _writeIpoList(_cachedResultIposKey, ipos);
+
+  List<CalendarEvent>? getCachedCalendarEvents() {
+    final raw = _prefs.getStringList(_cachedCalendarKey);
+    if (raw == null) return null;
+    try {
+      return raw
+          .map(
+            (s) => CalendarEvent.fromJson(
+              Map<String, dynamic>.from(jsonDecode(s) as Map),
+            ),
+          )
+          .toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> cacheCalendarEvents(List<CalendarEvent> events) async {
+    await _prefs.setStringList(
+      _cachedCalendarKey,
+      events.map((e) => jsonEncode(e.toJson())).toList(),
+    );
+  }
 
   List<Ipo>? _readIpoList(String key) {
     final raw = _prefs.getStringList(key);

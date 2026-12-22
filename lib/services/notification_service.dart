@@ -19,13 +19,19 @@ class NotificationService {
 
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+  void Function(String? payload)? _onNotificationTap;
 
   static const _ipoOpenChannel    = 'ipo_open';
   static const _ipoClosingChannel = 'ipo_closing';
   static const _resultChannel     = 'ipo_result';
   static const _accentColor       = Color(0xFF2D5BE3);
 
-  Future<void> initialize() async {
+  Future<void> initialize({
+    void Function(String? payload)? onNotificationTap,
+  }) async {
+    if (onNotificationTap != null) {
+      _onNotificationTap = onNotificationTap;
+    }
     if (_initialized) return;
     const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
     const iosSettings = DarwinInitializationSettings(
@@ -35,6 +41,9 @@ class NotificationService {
     );
     await _plugin.initialize(
       const InitializationSettings(android: androidSettings, iOS: iosSettings),
+      onDidReceiveNotificationResponse: (response) {
+        _onNotificationTap?.call(response.payload);
+      },
     );
     _initialized = true;
   }
@@ -106,10 +115,52 @@ class NotificationService {
     );
   }
 
+  Future<void> showPushNotification({
+    required int id,
+    required String title,
+    required String body,
+    required String channelId,
+    String? payload,
+  }) async {
+    if (!_initialized) return;
+    final (channelName, channelDesc, importance, priority) = switch (channelId) {
+      _ipoClosingChannel => (
+        'IPO Closing Alerts',
+        'Reminder when an IPO is about to close',
+        Importance.high,
+        Priority.high,
+      ),
+      _resultChannel => (
+        'IPO Result Alerts',
+        'Alerts when IPO results are published',
+        Importance.defaultImportance,
+        Priority.defaultPriority,
+      ),
+      _ => (
+        'IPO Open Alerts',
+        'Alerts when a new IPO opens',
+        Importance.high,
+        Priority.high,
+      ),
+    };
+    await _show(
+      id: id,
+      title: title,
+      body: body,
+      channelId: channelId,
+      channelName: channelName,
+      channelDesc: channelDesc,
+      importance: importance,
+      priority: priority,
+      payload: payload,
+    );
+  }
+
   Future<void> _show({
     required int id, required String title, required String body,
     required String channelId, required String channelName, required String channelDesc,
     required Importance importance, required Priority priority,
+    String? payload,
   }) async {
     await _plugin.show(id, title, body, NotificationDetails(
       android: AndroidNotificationDetails(
@@ -123,7 +174,7 @@ class NotificationService {
         presentBadge: importance == Importance.high,
         presentSound: importance == Importance.high,
       ),
-    ));
+    ), payload: payload);
   }
 
   Future<void> cancelAll() => _plugin.cancelAll();

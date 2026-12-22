@@ -5,7 +5,9 @@ import 'package:intl/intl.dart';
 import '../models/account.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
+import '../screens/calendar_screen.dart';
 import '../screens/portfolio_screen.dart';
+import '../services/feed_service.dart';
 import '../services/ipo_api_service.dart';
 import '../services/iporesult_service.dart';
 import '../services/notification_service.dart';
@@ -34,7 +36,9 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen>
     with AutomaticKeepAliveClientMixin {
   List<Ipo> _openIpos = [];
+  List<Ipo> _upcomingIpos = [];
   List<Ipo> _resultIpos = [];
+  List<Ipo> _feedOpenIpos = [];
   bool _initialLoad = true;
   bool _refreshing = false;
   String? _error;
@@ -69,7 +73,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       _lastApiAccountKey = _apiAccountKeyFor(_apiAccount);
       setState(() {
         _openIpos = [];
+        _upcomingIpos = [];
         _resultIpos = [];
+        _feedOpenIpos = [];
         _error = null;
         _initialLoad = false;
         _refreshing = false;
@@ -111,25 +117,51 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Future<void> _loadWithCache() async {
+    final now = DateTime.now();
     final co = widget.storage.getCachedOpenIpos();
+    final cu = widget.storage.getCachedUpcomingIpos();
     final cr = widget.storage.getCachedResultIpos();
-    if (co != null || cr != null) {
+    if (co != null || cu != null || cr != null) {
       if (!mounted) return;
       setState(() {
-        _openIpos = Ipo.filterOpenAt(co ?? const [], DateTime.now());
+        _openIpos = Ipo.filterOpenAt(co ?? const [], now);
+        _upcomingIpos = Ipo.filterUpcomingAt(cu ?? const [], now);
         _resultIpos = cr ?? [];
         _initialLoad = false;
       });
     }
 
-    // Fetch open IPOs first for fast first paint.
-    await _fetchOpenIpos();
+    // Fetch public Worker feed + live MeroShare issues in parallel.
+    await Future.wait([
+      _fetchFeedIssues(),
+      _fetchOpenIpos(),
+    ]);
     if (mounted) {
       setState(() => _initialLoad = false);
     }
 
     // Fetch published public results in the background so it never blocks startup.
     unawaited(_fetchPublicResults());
+  }
+
+  Future<void> _fetchFeedIssues() async {
+    final feed = await FeedService.instance.fetchIssues(storage: widget.storage);
+    if (!mounted) return;
+    setState(() {
+      _feedOpenIpos = feed.open;
+      _upcomingIpos = feed.upcoming;
+      if (_apiAccount == null && feed.open.isNotEmpty) {
+        _openIpos = feed.open;
+      } else if (feed.open.isNotEmpty) {
+        _openIpos = FeedService.mergeOpenIpos(
+          meroshareOpen: _openIpos,
+          feedOpen: feed.open,
+        );
+      }
+      if (_resultIpos.isEmpty && feed.results.isNotEmpty) {
+        _resultIpos = feed.results;
+      }
+    });
   }
 
   Future<void> _fetchOpenIpos() async {
@@ -139,11 +171,14 @@ class _DashboardScreenState extends State<DashboardScreen>
       final openIpos = await IpoApiService.instance.fetchOpenIpos(
         account: account,
       );
-      final openNow = Ipo.filterOpenAt(openIpos, DateTime.now());
+      final merged = FeedService.mergeOpenIpos(
+        meroshareOpen: openIpos,
+        feedOpen: _feedOpenIpos,
+      );
       await widget.storage.cacheOpenIpos(openIpos);
       if (!mounted) return;
       setState(() {
-        _openIpos = openNow;
+        _openIpos = merged;
         _error = null;
       });
     } catch (e) {
@@ -190,6 +225,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
     try {
       unawaited(_fetchPublicResults());
+      unawaited(_fetchFeedIssues());
       final account = _apiAccount;
       if (account == null) {
         if (mounted) {
@@ -242,8 +278,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     super.build(context);
     final now = DateTime.now();
     final openIpos = Ipo.filterOpenAt(_openIpos, now);
+    final upcomingIpos = Ipo.filterUpcomingAt(_upcomingIpos, now);
     final resultIpos = _resultIpos;
-    final hasContent = openIpos.isNotEmpty || resultIpos.isNotEmpty;
+    final hasContent =
+        openIpos.isNotEmpty || upcomingIpos.isNotEmpty || resultIpos.isNotEmpty;
     final account = _apiAccount;
     final trades = _trades;
     final summary = summarizePortfolio(trades);
@@ -292,6 +330,20 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ],
               ),
               actions: [
+                IconButton(
+                  tooltip: 'NEPSE Calendar',
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CalendarScreen(storage: widget.storage),
+                    ),
+                  ),
+                  icon: Icon(
+                    Icons.calendar_month_outlined,
+                    color: context.appInkMuted,
+                    size: 21,
+                  ),
+                ),
                 if (_refreshing)
                   Center(
                     child: Padding(
@@ -432,6 +484,21 @@ class _DashboardScreenState extends State<DashboardScreen>
                         ),
                       ),
                     const SizedBox(height: 24),
+
+                    if (upcomingIpos.isNotEmpty) ...[
+                      SectionHeader(
+                        title: 'Upcoming',
+                        trailing: _CountPill(count: upcomingIpos.length),
+                      ),
+                      const SizedBox(height: 10),
+                      ...upcomingIpos.take(4).map(
+                        (ipo) => Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _UpcomingIpoCard(ipo: ipo),
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                    ],
 
                     // ── Results ────────────────────────────────────────────
                     SectionHeader(
@@ -700,6 +767,73 @@ class _HeroDivider extends StatelessWidget {
       height: 28,
       margin: const EdgeInsets.symmetric(horizontal: 12),
       color: context.appBorder,
+    );
+  }
+}
+
+class _UpcomingIpoCard extends StatelessWidget {
+  final Ipo ipo;
+  const _UpcomingIpoCard({required this.ipo});
+
+  @override
+  Widget build(BuildContext context) {
+    final openText = DateFormat('MMM d').format(ipo.openDate);
+    final closeText = DateFormat('MMM d').format(ipo.closeDate);
+    return SurfaceCard(
+      radius: 16,
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SymbolBadge(
+            symbol: _symbolFor(ipo),
+            color: context.appWarning,
+            background: context.appWarningLight,
+            size: 44,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  ipo.companyName,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: context.appInk,
+                    height: 1.25,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    StatusBadge(
+                      label: 'Opens $openText',
+                      type: StatusType.warning,
+                      icon: Icons.event_outlined,
+                    ),
+                    TagChip(
+                      label: _typeLabel(ipo.type),
+                      color: context.appInkMuted,
+                      bgColor: context.appSurfaceAlt,
+                    ),
+                    TagChip(
+                      label: '$openText – $closeText',
+                      color: context.appInkMuted,
+                      bgColor: context.appSurfaceAlt,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

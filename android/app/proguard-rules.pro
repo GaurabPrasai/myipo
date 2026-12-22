@@ -22,3 +22,9 @@
 # flutter_local_notifications (reflection for scheduled notifications / Gson models)
 -keep class com.dexterous.flutterlocalnotifications.** { *; }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# Firebase Cloud Messaging
+-keep class com.google.firebase.messaging.** { *; }
+-keep class com.google.firebase.iid.** { *; }
+-keep class com.google.firebase.components.** { *; }
+-dontwarn com.google.firebase.iid.**

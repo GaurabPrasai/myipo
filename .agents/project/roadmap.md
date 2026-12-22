@@ -51,15 +51,16 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
 ## Sprint 3 — Cloudflare Worker Backend & Real Push Notifications
 *Goal: Deliver reliable background alerts and decouple the app from brittle third-party scrapers.*
 
-- [ ] **Cloudflare Worker normalized feed API (KV/D1 cached)**
-  - `GET /v1/issues` — normalized `open`, `upcoming`, `closed`, `result_out` issues across IPO, FPO, Right Share, Mutual Fund, Debenture, and Auction (dates, price, min units, subscription ratio).
+- [x] **Cloudflare Worker normalized feed API (KV cached)**
+  - `GET /v1/issues` — normalized `open`, `upcoming`, `closed`, `result_out` issues across IPO, FPO, Right Share, Mutual Fund, Debenture, and Auction (`worker/src/normalize.ts`, `index.ts`).
   - `GET /v1/calendar` — NEPSE holidays, IPO/book-close/AGM dates, promoter lock-in unlocks.
-  - `GET /v1/market/ltp` *(optional)* — cached scrip LTPs for unrealized portfolio P&L.
-- [ ] **Cloudflare Cron -> FCM HTTP v1 push pipeline**
-  - Cron detects state transitions (`upcoming -> open`, `closes_in_24h`, `result_published`) and dispatches FCM topic messages (`ipo_open`, `ipo_closing`, `ipo_result`) with deep-link `issueId`.
-- [ ] **Flutter FCM & Android manifest integration**
-  - Integrate `firebase_messaging` and subscribe to user-selected alert topics.
-  - Add `POST_NOTIFICATIONS` and `RECEIVE_BOOT_COMPLETED` to `android/app/src/main/AndroidManifest.xml` and handle notification taps cleanly (routing to the matching IPO / Result screen).
+  - `GET /v1/market/ltp` — cached scrip LTP map for future portfolio P&L.
+- [x] **Cloudflare Cron -> FCM HTTP v1 push pipeline**
+  - Cron detects state transitions (`upcoming -> open`, `closes_in_24h` deduped, `result_published`) with cold-start guard and dispatches real RS256 OAuth2 FCM HTTP v1 topic messages (`ipo_open`, `ipo_closing`, `ipo_result`) with deep-link `{ type, issueId, symbol }`.
+- [x] **Flutter FCM & Feed integration**
+  - Integrated `firebase_core`, `firebase_messaging`, `com.google.gms.google-services`, `PushService`, `FeedService`, Dashboard Upcoming section, and `CalendarScreen`.
+  - Notification taps (foreground/background/terminated) deep-link to matching IPO / Result tabs.
+  - *Pending setup:* Place `android/app/google-services.json`, create KV namespace & upload `FIREBASE_SERVICE_ACCOUNT_JSON` secret via Wrangler, then run USB release verification.
 
 ---
 

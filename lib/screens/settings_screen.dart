@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
 import '../services/ipo_api_service.dart';
+import '../services/push_service.dart';
 import '../services/storage_service.dart';
 import '../services/notification_service.dart';
 import '../theme/app_theme.dart';
@@ -95,6 +96,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return;
       }
     }
+    try {
+      await PushService.instance.setAlertsEnabled(v);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not update alert subscriptions right now'),
+        ),
+      );
+      return;
+    }
     await widget.storage.setNotificationsEnabled(v);
     if (!mounted) return;
     setState(() {});
@@ -174,6 +186,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     final themeNotifier = context.read<ThemeNotifier>();
     IpoApiService.instance.clearAllTokens();
+    try {
+      await PushService.instance.setAlertsEnabled(false);
+    } catch (_) {}
     await widget.storage.clearAll();
     final systemIsDark =
         WidgetsBinding.instance.platformDispatcher.platformBrightness ==

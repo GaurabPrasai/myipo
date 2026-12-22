@@ -1,9 +1,12 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
 import 'models/ipo.dart';
 import 'services/ipo_api_service.dart';
+import 'services/push_service.dart';
 import 'services/storage_service.dart';
 import 'services/notification_service.dart';
 import 'screens/dashboard_screen.dart';
@@ -23,6 +26,8 @@ void main() async {
   );
   final storage = await StorageService.getInstance();
   IpoApiService.instance.attachStorage(storage);
+  await Firebase.initializeApp();
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   await NotificationService.instance.initialize();
 
   // Never block launch on network calls; MeroShare auth happens lazily.
@@ -382,8 +387,47 @@ class _MainShellState extends State<MainShell> {
     _setIndex(2);
   }
 
+  void _handlePushDeepLink(PushDeepLink link) {
+    if (!mounted) return;
+    if (link.type == 'ipo_result') {
+      final hasVerified = widget.storage.getAccounts().any(
+            (a) => a.isVerified && a.hasCredentials && a.isActive,
+          );
+      _resultTabRequest.value = ResultTabRequest(
+        tabIndex: hasVerified ? 0 : 1,
+        guestIssueId: link.issueId.isNotEmpty ? link.issueId : null,
+        issueSymbol: link.symbol.isNotEmpty ? link.symbol : null,
+      );
+      _setIndex(2);
+      return;
+    }
+
+    final open = widget.storage.getCachedOpenIpos() ?? const <Ipo>[];
+    Ipo? match;
+    for (final ipo in open) {
+      if ((link.issueId.isNotEmpty && ipo.id == link.issueId) ||
+          (link.symbol.isNotEmpty &&
+              ipo.symbol.toLowerCase() == link.symbol.toLowerCase())) {
+        match = ipo;
+        break;
+      }
+    }
+    if (match != null) {
+      _openIpoForApply(match);
+    } else {
+      _setIndex(1);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    PushService.instance.initialize(onDeepLink: _handlePushDeepLink);
+  }
+
   @override
   void dispose() {
+    PushService.instance.dispose();
     _applyIpoRequest.dispose();
     _resultTabRequest.dispose();
     super.dispose();

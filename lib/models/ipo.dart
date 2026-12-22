@@ -7,8 +7,10 @@ class Ipo {
   final DateTime closeDate;
   final double sharePrice;
   final int minShares;
-  final String status; // 'open', 'result_out', 'closed'
+  final String status; // 'open', 'upcoming', 'result_out', 'closed'
   final bool resultAvailable;
+  final String? issueManager;
+  final double? subscriptionRatio;
 
   const Ipo({
     required this.id,
@@ -21,9 +23,12 @@ class Ipo {
     required this.minShares,
     required this.status,
     this.resultAvailable = false,
+    this.issueManager,
+    this.subscriptionRatio,
   });
 
   bool get isOpen => status == 'open';
+  bool get isUpcoming => status == 'upcoming';
   bool get hasResult => status == 'result_out' || resultAvailable;
   double get minInvestment => sharePrice * minShares;
 
@@ -64,6 +69,22 @@ class Ipo {
     return open;
   }
 
+  /// Filters cached/fetched issues down to upcoming issues whose close date
+  /// has not passed as of [now], deduped by id and ordered by open date first.
+  static List<Ipo> filterUpcomingAt(Iterable<Ipo> ipos, DateTime now) {
+    final seen = <String>{};
+    final upcoming = <Ipo>[];
+    final today = _day(now);
+    for (final ipo in ipos) {
+      if (ipo.status != 'upcoming') continue;
+      if (today.isAfter(_day(ipo.closeDate))) continue;
+      if (ipo.id.isNotEmpty && !seen.add(ipo.id)) continue;
+      upcoming.add(ipo);
+    }
+    upcoming.sort((a, b) => a.openDate.compareTo(b.openDate));
+    return upcoming;
+  }
+
   Ipo copyWith({
     String? id,
     String? companyName,
@@ -75,6 +96,8 @@ class Ipo {
     int? minShares,
     String? status,
     bool? resultAvailable,
+    String? issueManager,
+    double? subscriptionRatio,
   }) {
     return Ipo(
       id: id ?? this.id,
@@ -87,6 +110,8 @@ class Ipo {
       minShares: minShares ?? this.minShares,
       status: status ?? this.status,
       resultAvailable: resultAvailable ?? this.resultAvailable,
+      issueManager: issueManager ?? this.issueManager,
+      subscriptionRatio: subscriptionRatio ?? this.subscriptionRatio,
     );
   }
 
@@ -112,6 +137,8 @@ class Ipo {
       minShares: (json['minShares'] as num?)?.toInt() ?? 10,
       status: (json['status'] ?? 'open').toString(),
       resultAvailable: json['resultAvailable'] == true,
+      issueManager: json['issueManager']?.toString(),
+      subscriptionRatio: (json['subscriptionRatio'] as num?)?.toDouble(),
     );
   }
 
@@ -126,6 +153,8 @@ class Ipo {
     'minShares': minShares,
     'status': status,
     'resultAvailable': resultAvailable,
+    if (issueManager != null) 'issueManager': issueManager,
+    if (subscriptionRatio != null) 'subscriptionRatio': subscriptionRatio,
   };
 }
 
