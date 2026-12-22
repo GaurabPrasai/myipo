@@ -29,8 +29,11 @@ class Ipo {
 
   static DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
 
+  /// Calendar-day distance until close as of [now] (0 = closes today, negative = past).
+  int daysLeftAt(DateTime now) => _day(closeDate).difference(_day(now)).inDays;
+
   /// Calendar-day distance until close (0 = closes today, negative = past).
-  int get daysLeft => _day(closeDate).difference(_day(DateTime.now())).inDays;
+  int get daysLeft => daysLeftAt(DateTime.now());
 
   /// True while the issue is open through the end of its close date.
   ///
@@ -41,8 +44,11 @@ class Ipo {
     return !_day(now).isAfter(_day(closeDate));
   }
 
+  /// True if closing today or tomorrow as of [now] (24-hour / last-day reminder band).
+  bool closingUrgentAt(DateTime now) => isOpenAt(now) && daysLeftAt(now) <= 1;
+
   /// True if closing today or tomorrow (24-hour / last-day reminder band).
-  bool get closingUrgent => isOpen && daysLeft <= 1;
+  bool get closingUrgent => closingUrgentAt(DateTime.now());
 
   /// Filters cached/fetched issues down to ones still open at [now], deduped
   /// by id and ordered by soonest close date first.

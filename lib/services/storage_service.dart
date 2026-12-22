@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account.dart';
@@ -7,7 +8,19 @@ import '../models/apply_journal.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
 
-class StorageService {
+/// Raised when encrypted credential storage fails to persist secrets.
+class SecureStorageException implements Exception {
+  final String message;
+  const SecureStorageException([
+    this.message =
+        'Could not save account credentials securely on this device. Please try again.',
+  ]);
+
+  @override
+  String toString() => message;
+}
+
+class StorageService extends ChangeNotifier {
   // Keys
   static const _accountsKey = 'nepse_accounts';
   static const _notifEnabledKey = 'notif_enabled';
@@ -29,6 +42,13 @@ class StorageService {
   late SharedPreferences _prefs;
   late FlutterSecureStorage _secure;
   List<Account> _accounts = [];
+  int _accountsRevision = 0;
+  int _tradesRevision = 0;
+  int _dataResetEpoch = 0;
+
+  int get accountsRevision => _accountsRevision;
+  int get tradesRevision => _tradesRevision;
+  int get dataResetEpoch => _dataResetEpoch;
 
   StorageService._();
 
@@ -40,6 +60,19 @@ class StorageService {
       await _instance!._loadAccounts();
     }
     return _instance!;
+  }
+
+  /// Creates an isolated instance for unit tests without touching [getInstance].
+  @visibleForTesting
+  static Future<StorageService> createForTesting({
+    required SharedPreferences prefs,
+    required FlutterSecureStorage secure,
+  }) async {
+    final service = StorageService._();
+    service._prefs = prefs;
+    service._secure = secure;
+    await service._loadAccounts();
+    return service;
   }
 
   static String _secretKey(String accountId) => '$_secretKeyPrefix$accountId';
@@ -154,7 +187,10 @@ class StorageService {
   }
 
   Future<void> saveAccount(Account a) async {
-    await _writeSecret(a);
+    final stored = await _writeSecret(a);
+    if (!stored) {
+      throw const SecureStorageException();
+    }
     final idx = _accounts.indexWhere((x) => x.id == a.id);
     if (idx >= 0) {
       _accounts[idx] = a;
@@ -162,17 +198,23 @@ class StorageService {
       _accounts.add(a);
     }
     await _persistAccounts();
+    _accountsRevision++;
+    notifyListeners();
   }
 
   Future<void> deleteAccount(String id) async {
     _accounts.removeWhere((a) => a.id == id);
     await _deleteSecret(id);
     await _persistAccounts();
+    _accountsRevision++;
+    notifyListeners();
   }
 
   Future<void> reorderAccounts(List<Account> ordered) async {
     _accounts = List<Account>.of(ordered);
     await _persistAccounts();
+    _accountsRevision++;
+    notifyListeners();
   }
 
   // ── Settings ───────────────────────────────────────────────────────────────
@@ -183,18 +225,26 @@ class StorageService {
   Future<void> setDarkMode(bool v) async {
     await _prefs.setBool(_darkModeKey, v);
     await _prefs.setBool(_darkModePreferenceSetKey, true);
+    notifyListeners();
   }
 
   bool get biometricEnabled => _prefs.getBool(_biometricKey) ?? false;
-  Future<void> setBiometric(bool v) => _prefs.setBool(_biometricKey, v);
+  Future<void> setBiometric(bool v) async {
+    await _prefs.setBool(_biometricKey, v);
+    notifyListeners();
+  }
 
   bool get notificationsEnabled => _prefs.getBool(_notifEnabledKey) ?? false;
-  Future<void> setNotificationsEnabled(bool v) =>
-      _prefs.setBool(_notifEnabledKey, v);
+  Future<void> setNotificationsEnabled(bool v) async {
+    await _prefs.setBool(_notifEnabledKey, v);
+    notifyListeners();
+  }
 
   String get preferredPayment => _prefs.getString(_paymentMethodKey) ?? '';
-  Future<void> setPreferredPayment(String v) =>
-      _prefs.setString(_paymentMethodKey, v);
+  Future<void> setPreferredPayment(String v) async {
+    await _prefs.setString(_paymentMethodKey, v);
+    notifyListeners();
+  }
 
   // ── Notification seen-IDs ──────────────────────────────────────────────────
   Set<String> get seenIpoIds =>
@@ -202,9 +252,13 @@ class StorageService {
   Future<void> markIpoSeen(String id) async {
     final ids = seenIpoIds..add(id);
     await _prefs.setStringList(_seenIpoIdsKey, ids.toList());
+    notifyListeners();
   }
 
-  Future<void> clearSeenIpos() => _prefs.remove(_seenIpoIdsKey);
+  Future<void> clearSeenIpos() async {
+    await _prefs.remove(_seenIpoIdsKey);
+    notifyListeners();
+  }
 
   // ── IPO Cache ──────────────────────────────────────────────────────────────
 
@@ -296,6 +350,8 @@ class StorageService {
       _tradesKey,
       list.map((x) => jsonEncode(x.toJson())).toList(),
     );
+    _tradesRevision++;
+    notifyListeners();
   }
 
   Future<void> deleteTrade(String id) async {
@@ -304,6 +360,8 @@ class StorageService {
       _tradesKey,
       list.map((x) => jsonEncode(x.toJson())).toList(),
     );
+    _tradesRevision++;
+    notifyListeners();
   }
 
   // ── Apply journal (encrypted local checkpoint) ─────────────────────────────
@@ -347,5 +405,9 @@ class StorageService {
     await clearApplyJournal();
     _accounts = [];
     await _prefs.clear();
+    _accountsRevision++;
+    _tradesRevision++;
+    _dataResetEpoch++;
+    notifyListeners();
   }
 }

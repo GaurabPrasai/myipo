@@ -149,10 +149,6 @@ class IpoResultService {
     this.timeout = const Duration(seconds: 20),
   }) : _client = client ?? http.Client();
 
-  /// Convenience alias for tests/callers using the service instance.
-  static Uint8List? decodeCaptchaImage(String? data) =>
-      decodeCaptchaImage(data);
-
   // ── Public API ────────────────────────────────────────────────────────────
 
   /// Fetches published issues and the initial CAPTCHA from

@@ -12,6 +12,22 @@ import 'storage_service.dart';
 
 export 'cdsc_exceptions.dart';
 
+/// Callback invoked when MeroShare login returns expiry flags for an account.
+typedef AccountExpiryCallback = Future<void> Function(
+  Account account, {
+  required bool passwordExpired,
+  required bool accountExpired,
+  required bool dematExpired,
+});
+
+/// Applied/published issue record returned by `applicantForm/active/search/`.
+class AppliedIssueRecord {
+  final Ipo ipo;
+  final String? applicantFormId;
+
+  const AppliedIssueRecord({required this.ipo, this.applicantFormId});
+}
+
 class _TokenSession {
   final String token;
   final DateTime expiresAt;
@@ -30,13 +46,32 @@ class _TokenSession {
 
 class IpoApiService {
   static const _baseUrl = 'https://webbackend.cdsc.com.np/api';
-  static const _tokenTtl = Duration(milliseconds: 150000); // 2.5 minutes
+  static const tokenTtl = Duration(milliseconds: 150000); // 2.5 minutes
   static const _requestTimeout = Duration(seconds: 25);
-  static const _wafRetryDelay = Duration(milliseconds: 1200);
+  static const _defaultWafRetryDelay = Duration(milliseconds: 1200);
 
   static IpoApiService? _instance;
-  IpoApiService._();
-  static IpoApiService get instance => _instance ??= IpoApiService._();
+  static IpoApiService get instance => _instance ??= IpoApiService();
+
+  final http.Client _client;
+  final DateTime Function() _now;
+  final Duration _wafRetryDelay;
+  StorageService? _storage;
+  final AccountExpiryCallback? _onExpiryFlags;
+
+  IpoApiService({
+    http.Client? client,
+    DateTime Function()? now,
+    this._wafRetryDelay = _defaultWafRetryDelay,
+    this._storage,
+    this._onExpiryFlags,
+  })  : _client = client ?? http.Client(),
+        _now = now ?? DateTime.now;
+
+  /// Attaches app storage so expiry flags returned on login are persisted.
+  void attachStorage(StorageService storage) {
+    _storage = storage;
+  }
 
   /// RAM-only JWT cache keyed by `"{dpClientId}|{username}"`.
   final Map<String, _TokenSession> _tokenCache = {};
@@ -46,6 +81,9 @@ class IpoApiService {
 
   String _cacheKey(Account account) =>
       '${account.dpClientId}|${account.username}';
+
+  String _formatIsoDate(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   // ── Networking helpers ─────────────────────────────────────────────────────
 
@@ -104,7 +142,7 @@ class IpoApiService {
     final cached = _tokenCache[key];
     if (!forceRefresh &&
         cached != null &&
-        DateTime.now().isBefore(cached.expiresAt)) {
+        _now().isBefore(cached.expiresAt)) {
       return cached;
     }
 
@@ -112,7 +150,7 @@ class IpoApiService {
     final http.Response response;
     try {
       response = await _withWafRetry(
-        () => http
+        () => _client
             .post(
               Uri.parse('$_baseUrl/meroShare/auth/'),
               headers: const {
@@ -162,13 +200,55 @@ class IpoApiService {
 
     final session = _TokenSession(
       token: token,
-      expiresAt: DateTime.now().add(_tokenTtl),
+      expiresAt: _now().add(tokenTtl),
       passwordExpired: flag('passwordExpired'),
       accountExpired: flag('accountExpired'),
       dematExpired: flag('dematExpired'),
     );
     _tokenCache[key] = session;
+    await _persistExpiryFlags(account, session);
     return session;
+  }
+
+  Future<void> _persistExpiryFlags(
+    Account account,
+    _TokenSession session,
+  ) async {
+    try {
+      final callback = _onExpiryFlags;
+      if (callback != null) {
+        final changed = account.passwordExpired != session.passwordExpired ||
+            account.accountExpired != session.accountExpired ||
+            account.dematExpired != session.dematExpired;
+        if (changed) {
+          await callback(
+            account,
+            passwordExpired: session.passwordExpired,
+            accountExpired: session.accountExpired,
+            dematExpired: session.dematExpired,
+          );
+        }
+        return;
+      }
+
+      final storage = _storage;
+      if (storage == null) return;
+      final existing = storage.getAccount(account.id);
+      if (existing == null) return;
+      final changed = existing.passwordExpired != session.passwordExpired ||
+          existing.accountExpired != session.accountExpired ||
+          existing.dematExpired != session.dematExpired;
+      if (!changed) return;
+      await storage.saveAccount(
+        existing.copyWith(
+          passwordExpired: session.passwordExpired,
+          accountExpired: session.accountExpired,
+          dematExpired: session.dematExpired,
+        ),
+      );
+    } catch (_) {
+      // Do not fail an authenticated API call if persistence fails.
+    }
   }
 
   /// Clears any cached token for [account] (call after editing credentials).
@@ -176,10 +256,15 @@ class IpoApiService {
     _tokenCache.remove(_cacheKey(account));
   }
 
+  /// Clears all cached RAM tokens (call on Clear All Data).
+  void clearAllTokens() {
+    _tokenCache.clear();
+  }
+
   // ── Capitals / DP list ─────────────────────────────────────────────────────
 
   /// Offline fallback DP list compiled from `lib/capitals.dart`.
-  List<Capital> offlineCapitals() => CAPITALS
+  List<Capital> offlineCapitals() => offlineCapitalsData
       .map((e) => Capital(
             id: (e['id'] as num).toInt(),
             code: e['code']?.toString() ?? '',
@@ -196,7 +281,7 @@ class IpoApiService {
     }
     try {
       final response = await _withWafRetry(
-        () => http
+        () => _client
             .get(
               Uri.parse('$_baseUrl/meroShare/capital/'),
               headers: const {'Accept': 'application/json'},
@@ -302,7 +387,7 @@ class IpoApiService {
     final http.Response detailResp;
     try {
       detailResp = await _withWafRetry(
-        () => http
+        () => _client
             .get(
               Uri.parse('$_baseUrl/meroShare/ownDetail/'),
               headers: {'Accept': 'application/json', 'Authorization': token},
@@ -365,7 +450,7 @@ class IpoApiService {
     String bankName = '';
     try {
       final bankResp = await _withWafRetry(
-        () => http
+        () => _client
             .get(
               Uri.parse('$_baseUrl/meroShare/bank/'),
               headers: {'Accept': 'application/json', 'Authorization': token},
@@ -410,7 +495,7 @@ class IpoApiService {
     String token,
   ) async {
     final bankResp = await _withWafRetry(
-      () => http
+      () => _client
           .get(
             Uri.parse('$_baseUrl/meroShare/bank/'),
             headers: {'Accept': 'application/json', 'Authorization': token},
@@ -437,7 +522,7 @@ class IpoApiService {
     }
 
     final branchResp = await _withWafRetry(
-      () => http
+      () => _client
           .get(
             Uri.parse('$_baseUrl/meroShare/bank/$bankId'),
             headers: {'Accept': 'application/json', 'Authorization': token},
@@ -474,14 +559,56 @@ class IpoApiService {
     );
   }
 
+  /// Returns issues whose results have been published for [account], including
+  /// `applicantFormId` so follow-up allotment checks can skip re-searching.
+  Future<List<AppliedIssueRecord>> fetchResultIssueRecords({
+    required Account account,
+  }) async {
+    final session = await _authenticate(account);
+    final payload = _activeSearchPayload();
+    final response = await _withWafRetry(
+      () => _client
+          .post(
+            Uri.parse('$_baseUrl/meroShare/applicantForm/active/search/'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'Authorization': session.token,
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(_requestTimeout),
+    );
+
+    if (response.statusCode != 200) {
+      throw IpoApiException(
+        'Failed to fetch results: '
+        '${_parseErrorMessage(response.body, statusCode: response.statusCode)}',
+      );
+    }
+    final data = _decodeJson(response.body);
+    final objects = data is Map ? (data['object'] as List? ?? []) : <dynamic>[];
+    return objects.whereType<Map>().map((raw) {
+      final map = Map<String, dynamic>.from(raw);
+      final formId = map['applicantFormId']?.toString().trim();
+      return AppliedIssueRecord(
+        ipo: _resultIpoFromApiItem(map),
+        applicantFormId:
+            formId != null && formId.isNotEmpty ? formId : null,
+      );
+    }).toList();
+  }
+
   /// Returns issues whose results have been published for [account].
   Future<List<Ipo>> fetchResultIpos({required Account account}) async {
-    final today = DateTime.now();
-    final twoMonthsAgo = DateTime(today.year, today.month - 2, today.day);
-    final fmt = (DateTime d) =>
-        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    final records = await fetchResultIssueRecords(account: account);
+    return records.map((r) => r.ipo).toList();
+  }
 
-    final payload = {
+  Map<String, dynamic> _activeSearchPayload() {
+    final today = _now();
+    final twoMonthsAgo = DateTime(today.year, today.month - 2, today.day);
+    return {
       'filterFieldParams': [
         {
           'key': 'companyShare.companyIssue.companyISIN.script',
@@ -501,18 +628,10 @@ class IpoApiService {
           'condition': '',
           'alias': '',
           'value':
-              "BETWEEN '${fmt(twoMonthsAgo)}' AND '${fmt(today)}'",
+              "BETWEEN '${_formatIsoDate(twoMonthsAgo)}' AND '${_formatIsoDate(today)}'",
         },
       ],
     };
-
-    return _postAuthorizedList(
-      account: account,
-      path: 'applicantForm/active/search/',
-      payload: payload,
-      mapper: _resultIpoFromApiItem,
-      label: 'results',
-    );
   }
 
   Future<List<Ipo>> _fetchIssueList({
@@ -567,7 +686,7 @@ class IpoApiService {
   }) async {
     final session = await _authenticate(account);
     final response = await _withWafRetry(
-      () => http
+      () => _client
           .post(
             Uri.parse('$_baseUrl/meroShare/$path'),
             headers: {
@@ -618,7 +737,20 @@ class IpoApiService {
         );
       }
 
-      final session = await _authenticate(account);
+      final session = await _authenticate(
+        account,
+        forceRefresh: account.hasExpiryWarning,
+      );
+      final expiryError = _expiryErrorMessage(session);
+      if (expiryError != null) {
+        return ApplyResult(
+          accountId: account.id,
+          success: false,
+          errorCode: _expiryErrorCode(session),
+          message: expiryError,
+        );
+      }
+
       final token = session.token;
       final branchInfo = await _getBranchInfo(account, token);
 
@@ -634,7 +766,7 @@ class IpoApiService {
 
       // Pre-flight eligibility check.
       final canApplyResp = await _withWafRetry(
-        () => http
+        () => _client
             .get(
               Uri.parse(
                 '$_baseUrl/meroShare/applicantForm/customerType/${ipo.id}/$demat',
@@ -673,7 +805,7 @@ class IpoApiService {
       };
 
       final response = await _withWafRetry(
-        () => http
+        () => _client
             .post(
               Uri.parse('$_baseUrl/meroShare/applicantForm/share/apply'),
               headers: {
@@ -705,89 +837,93 @@ class IpoApiService {
     }
   }
 
+  String? _expiryErrorMessage(_TokenSession session) {
+    final reasons = <String>[
+      if (session.passwordExpired) 'MeroShare password',
+      if (session.accountExpired) 'MeroShare account',
+      if (session.dematExpired) 'DEMAT account',
+    ];
+    if (reasons.isEmpty) return null;
+    final list = reasons.length == 1
+        ? reasons.first
+        : '${reasons.sublist(0, reasons.length - 1).join(', ')} and ${reasons.last}';
+    return '$list expired. Update or renew in MeroShare, then edit and re-verify this account.';
+  }
+
+  String? _expiryErrorCode(_TokenSession session) {
+    if (session.passwordExpired) return 'password_expired';
+    if (session.accountExpired) return 'account_expired';
+    if (session.dematExpired) return 'demat_expired';
+    return null;
+  }
+
   // ── Results ────────────────────────────────────────────────────────────────
 
   /// Checks IPO allotment for [account] in [ipo] (Tier 1 — no CAPTCHA).
+  ///
+  /// If [applicantFormId] is supplied from an earlier `active/search/` call,
+  /// the redundant search request is skipped.
   Future<IpoResult> checkResult({
     required Account account,
     required Ipo ipo,
+    String? applicantFormId,
   }) async {
     try {
       final session = await _authenticate(account);
       final token = session.token;
 
-      final today = DateTime.now();
-      final twoMonthsAgo = DateTime(today.year, today.month - 2, today.day);
-      final fmt = (DateTime d) =>
-          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
-      final searchPayload = {
-        'filterFieldParams': [
-          {
-            'key': 'companyShare.companyIssue.companyISIN.script',
-            'alias': 'Scrip',
-          },
-          {
-            'key': 'companyShare.companyIssue.companyISIN.company.name',
-            'alias': 'Company Name',
-          },
-        ],
-        'page': 1,
-        'size': 20,
-        'searchRoleViewConstants': 'VIEW_APPLICANT_FORM_COMPLETE',
-        'filterDateParams': [
-          {
-            'key': 'appliedDate',
-            'condition': '',
-            'alias': '',
-            'value':
-                "BETWEEN '${fmt(twoMonthsAgo)}' AND '${fmt(today)}'",
-          },
-        ],
-      };
-
-      final searchResp = await _withWafRetry(
-        () => http
-            .post(
-              Uri.parse('$_baseUrl/meroShare/applicantForm/active/search/'),
-              headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'Authorization': token,
-              },
-              body: jsonEncode(searchPayload),
-            )
-            .timeout(_requestTimeout),
-      );
-
-      if (searchResp.statusCode != 200) {
-        throw IpoApiException(
-          'Failed to fetch application history: '
-          '${searchResp.statusCode}',
+      String? formId = applicantFormId?.trim();
+      if (formId == null || formId.isEmpty) {
+        final searchPayload = _activeSearchPayload();
+        final searchResp = await _withWafRetry(
+          () => _client
+              .post(
+                Uri.parse('$_baseUrl/meroShare/applicantForm/active/search/'),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Accept': 'application/json',
+                  'Authorization': token,
+                },
+                body: jsonEncode(searchPayload),
+              )
+              .timeout(_requestTimeout),
         );
+
+        if (searchResp.statusCode != 200) {
+          throw IpoApiException(
+            'Failed to fetch application history: '
+            '${searchResp.statusCode}',
+          );
+        }
+
+        final searchData = _decodeJson(searchResp.body);
+        final items =
+            (searchData is Map ? searchData['object'] as List? : null) ?? [];
+        final match = items
+            .whereType<Map>()
+            .cast<Map<String, dynamic>>()
+            .where((e) => e['companyShareId']?.toString() == ipo.id)
+            .toList();
+
+        if (match.isEmpty) {
+          return IpoResult(
+            accountId: account.id,
+            ipoId: ipo.id,
+            isAllotted: false,
+            status: 'not_applied',
+          );
+        }
+
+        formId = match.first['applicantFormId']?.toString().trim();
+        if (formId == null || formId.isEmpty) {
+          throw const IpoApiException(
+            'MeroShare did not return an application form ID.',
+          );
+        }
       }
 
-      final searchData = _decodeJson(searchResp.body);
-      final items =
-          (searchData is Map ? searchData['object'] as List? : null) ?? [];
-      final match = items
-          .whereType<Map>()
-          .cast<Map<String, dynamic>>()
-          .where((e) => e['companyShareId']?.toString() == ipo.id)
-          .toList();
-
-      if (match.isEmpty) {
-        return IpoResult(
-          accountId: account.id,
-          ipoId: ipo.id,
-          isAllotted: false,
-          status: 'not_applied',
-        );
-      }
-
-      final formId = match.first['applicantFormId'];
       final detailResp = await _withWafRetry(
-        () => http
+        () => _client
             .get(
               Uri.parse(
                 '$_baseUrl/meroShare/applicantForm/report/detail/$formId',
@@ -861,11 +997,11 @@ class IpoApiService {
   }
 
   DateTime _parseDate(String? s) {
-    if (s == null || s.isEmpty) return DateTime.now();
+    if (s == null || s.isEmpty) return _now();
     try {
       return DateTime.parse(s.split(' ').first);
     } catch (_) {
-      return DateTime.now();
+      return _now();
     }
   }
 }

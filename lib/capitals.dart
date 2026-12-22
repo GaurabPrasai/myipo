@@ -1,6 +1,4 @@
-const SHARES = 10;
-const ACCOUNTS_CSV_PATH = 'accounts.csv';
-const CAPITALS = [{"code": "19000", "id": 1287, "name": "AAKASH CAPITAL LIMITED"},
+const offlineCapitalsData = [{"code": "19000", "id": 1287, "name": "AAKASH CAPITAL LIMITED"},
             {"code": "20600", "id": 1315, "name": "AAKASHBHAIRAB SECURITIES LIMITED"},
             {"code": "13200", "id": 128, "name": "ABC SECURITIES PRIVATE LIMITED"},
             {"code": "12300", "id": 129, "name": "AGRAWAL SECURITIES PRIVATE LIMITED"},
