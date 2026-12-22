@@ -15,18 +15,17 @@ This document captures what already exists in `myipo`, the concrete bugs/debt fo
   - `shared_widgets.dart`, `capitals.dart` (offline DP/Capital list fallback).
 - **Services & Models:**
   - `lib/models/account.dart`, `account_verification.dart`, `capital.dart`, `ipo.dart`, `portfolio.dart` (`AllotedTrade`).
-  - `lib/services/ipo_api_service.dart` (per-account auth, RAM JWT cache with 2.5 min TTL, WAF detection, DP/capital fetch, linked-bank resolution), `storage_service.dart` (`SharedPreferences` metadata + Android Keystore `flutter_secure_storage` for `password`/`crn`/`pin`, with legacy plaintext migration), `headless_scraper.dart` (direct public HTTP results endpoint), `notification_service.dart`.
+  - `lib/services/ipo_api_service.dart` (per-account auth, injectable `http.Client`/clock, RAM JWT cache with 2.5 min TTL, expiry flag persistence + early `applyIpo` blocker, WAF detection, cached `applicantFormId` reuse, DP/capital fetch, linked-bank resolution), `iporesult_service.dart` (public CDSC issue list + manual-CAPTCHA guest checks), `storage_service.dart` (`ChangeNotifier` syncing all 5 tabs, `SharedPreferences` metadata + Android Keystore `flutter_secure_storage` for `password`/`crn`/`pin`, loud `SecureStorageException` on write failures, encrypted apply journal), `apply_queue.dart`, `notification_service.dart`.
   - `lib/utils/portfolio_math.dart` (realized ROI over sold-trade cost basis).
 - **Sprint 1 security/UI fixes landed:** per-account credentials, `.env` removed from assets, encrypted secret storage with migration, verified 16-digit DEMAT / 8-digit BOID via `/meroShare/ownDetail/`, searchable DP picker backed by `/meroShare/capital/`, Dashboard → Apply IPO preselection, corrected ROI math, working Retry Failed actions, and removal of unused heavy dependencies (`dio`, `dio_cookie_manager`, `cookie_jar`, `google_mlkit_text_recognition`, `flutter_inappwebview`, `flutter_dotenv`).
+- **Sprint 2 bulk apply & two-tier results landed:** configurable per-IPO/per-account `appliedKitta`, sequential `2.5s–3.5s` jittered `ApplyQueue` with pause/cancel/resume encrypted `ApplyJournal`, pre-flight `customerType` eligibility checks, Tier 1 MeroShare `active/search/` → `report/detail/{formId}` (with cached `applicantFormId`, light pacing, and 1-tap *Add allotted to Portfolio*), Tier 2 BOID-only `iporesult.cdsc.com.np` manual CAPTCHA sheet, removed redundant `headless_scraper.dart`, fixed `decodeCaptchaImage` recursion, reactive `StorageService` cross-tab sync, consistent `AppLockGate` 30s grace timeout + secret-reveal re-auth, and mocked Sprint 2 unit tests.
 
 ---
 
-## 2. Known Bugs & Technical Debt (To Resolve in Sprint 1–4)
+## 2. Known Bugs & Technical Debt (To Resolve in Sprint 3–4)
 
 | Area | File | Issue | Target Fix |
 |---|---|---|---|
-| **Configurable `appliedKitta` UI** | `lib/services/ipo_api_service.dart`, `lib/screens/bulk_apply_screen.dart` | `applyIpo` accepts an `appliedKitta` override (defaults to `ipo.minShares`), but the Bulk Apply UI does not yet let users set units per IPO/account. | Add per-IPO/per-account unit controls in Bulk Apply (Sprint 2). |
-| **Mismatched result IDs** | `lib/screens/bulk_result_screen.dart` | Pulls IPO IDs from `iporesult.cdsc.com.np` and feeds them into MeroShare `active/search/` where `companyShareId` may not match. | Split into Two-Tier Result Checker (Tier 1 MeroShare report API; Tier 2 BOID-only `iporesult.cdsc.com.np`). |
 | **Foreground-only alerts & manifest gaps** | `lib/screens/dashboard_screen.dart`, `android/app/src/main/AndroidManifest.xml` | Notifications only fire when user opens/refreshes dashboard; missing `POST_NOTIFICATIONS` and `RECEIVE_BOOT_COMPLETED`. | Wire Cloudflare Cron -> FCM HTTP v1 topic pushes + add manifest permissions. |
 | **Placeholder Android release config** | `android/app/build.gradle.kts`, `AndroidManifest.xml` | Uses `applicationId = "com.example.myipo"`, debug release signing, no `allowBackup="false"`, no `network_security_config.xml`. | Configure final `applicationId`, release signing, `allowBackup="false"`, cleartext block, optional CDSC SPKI pins, and obfuscated builds. |
 

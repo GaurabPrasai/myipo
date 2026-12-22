@@ -31,20 +31,20 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
 ## Sprint 2 — Production-Grade Bulk Apply & Two-Tier Result Checker
 *Goal: Reliable, resumable bulk operations and accurate allotment checking without ML bloat.*
 
-- [ ] **Per-account token cache, expiry flags & WAF handling (`IpoApiService`)**
+- [x] **Per-account token cache, expiry flags & WAF handling (`IpoApiService`)**
   - Cache JWTs **in RAM only** keyed by `"{dpClientId}|{username}"` with a `2.5 min` (`150,000 ms`) TTL.
   - Parse `passwordExpired`, `accountExpired`, and `dematExpired` from `/meroShare/auth/` and surface clear status badges in `AccountsScreen` and `BulkApplyScreen`.
   - Detect CDSC WAF HTML responses (`<html`, `tspd`, `request rejected`, `go.cdsc`) cleanly, pause/retry once, and show actionable error text instead of JSON parse exceptions.
-- [ ] **Resilient sequential bulk apply queue (`BulkApplyScreen`)**
+- [x] **Resilient sequential bulk apply queue (`BulkApplyScreen`)**
   - Make `appliedKitta` configurable per IPO and per account (replacing hardcoded `'10'`) so FPOs, Right Shares, Mutual Funds, and Debentures work.
   - Run sequential 1-by-1 submissions with a `2.5s–3.5s` jittered delay between accounts.
   - Add pause/cancel/resume controls backed by a persisted encrypted local apply journal.
   - Run pre-flight `customerType/{companyShareId}/{demat}` eligibility checks to flag already-applied/ineligible accounts before submitting.
-- [ ] **Two-tier result checker (`BulkResultScreen`)**
+- [x] **Two-tier result checker (`BulkResultScreen`)**
   - Stop mixing `iporesult.cdsc.com.np` IDs into MeroShare `active/search/`.
   - **Tier 1 (Saved MeroShare Accounts — No CAPTCHA):** Fetch applied/published issues via `applicantForm/active/search/` -> `report/detail/{formId}` per account, and add a 1-tap **"Add Allotted to Portfolio"** action creating `AllotedTrade` entries.
   - **Tier 2 (BOID-Only Guest Check):** Use `iporesult.cdsc.com.np` only for guest/BOID-only quick checks with a streamlined manual CAPTCHA entry modal (no LiteRT/ONNX models).
-- [ ] **Verification:** Mocked unit tests for auth TTL cache, expiry flags, WAF detection, sequential queue/resume, and Tier 1 result parsing (`ALLOTED` spelling).
+- [x] **Verification:** Mocked unit tests for auth TTL cache, expiry flags, WAF detection, sequential queue/resume, and Tier 1 result parsing (`ALLOTED` spelling).
 
 ---
 
