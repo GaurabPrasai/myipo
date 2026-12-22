@@ -44,8 +44,8 @@ void main() {
         closeDate: DateTime(2026, 12, 19),
       );
       expect(closesToday.isOpenAt(now), isTrue);
-      expect(closesToday.daysLeft, 0);
-      expect(closesToday.closingUrgent, isTrue);
+      expect(closesToday.daysLeftAt(now), 0);
+      expect(closesToday.closingUrgentAt(now), isTrue);
     });
 
     test('excludes result_out entries from open listings', () {
@@ -88,13 +88,10 @@ void main() {
         closeDate: DateTime(2026, 12, 20),
       );
       final now = DateTime(2026, 12, 19, 23, 59);
-      final today = DateTime(now.year, now.month, now.day);
-      final closeDay = DateTime(
-        ipo.closeDate.year,
-        ipo.closeDate.month,
-        ipo.closeDate.day,
-      );
-      expect(closeDay.difference(today).inDays, 1);
+      expect(ipo.daysLeftAt(now), 1);
+      expect(ipo.closingUrgentAt(now), isTrue);
+      expect(ipo.daysLeftAt(DateTime(2026, 12, 18, 8, 0)), 2);
+      expect(ipo.closingUrgentAt(DateTime(2026, 12, 18, 8, 0)), isFalse);
     });
   });
 
