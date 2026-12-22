@@ -1,0 +1,17 @@
+name = "myipo-api"
+main = "src/index.ts"
+compatibility_date = "2025-02-01"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[kv_namespaces]]
+binding = "MYIPO_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[vars]
+CDSC_RESULTS_URL = "https://iporesult.cdsc.com.np/result/companyShares/fileUploaded"
+# Optional public upstream JSON endpoints (never MeroShare credentialed endpoints):
+# ISSUES_UPSTREAM_URL = "https://..."
+# CALENDAR_UPSTREAM_URL = "https://..."
+# LTP_UPSTREAM_URL = "https://..."
