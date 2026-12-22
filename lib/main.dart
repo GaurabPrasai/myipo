@@ -73,10 +73,17 @@ class NepseIpoApp extends StatelessWidget {
 class AppLockGate extends StatefulWidget {
   final StorageService storage;
   final Duration gracePeriod;
+  final Widget? child;
+  final Future<bool> Function()? authenticate;
+  final DateTime Function()? now;
+
   const AppLockGate({
     super.key,
     required this.storage,
     this.gracePeriod = const Duration(seconds: 30),
+    this.child,
+    this.authenticate,
+    this.now,
   });
 
   @override
@@ -86,21 +93,24 @@ class AppLockGate extends StatefulWidget {
 class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   final _auth = LocalAuthentication();
   bool _unlocked = false;
+  bool _hasUnlockedOnce = false;
   bool _authenticating = false;
   DateTime? _pausedAt;
   String? _error;
-  ThemeMode _lastAppliedTheme = ThemeMode.light; // ✅ Track last applied theme
+  ThemeMode _lastAppliedTheme = ThemeMode.light;
+  late final Widget _child = widget.child ?? MainShell(storage: widget.storage);
+
+  DateTime _currentTime() => (widget.now ?? DateTime.now)();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Don't call Theme.of(context) here - not safe in initState!
-    // Let didChangeDependencies handle it
     if (widget.storage.biometricEnabled) {
       _unlock();
     } else {
       _unlocked = true;
+      _hasUnlockedOnce = true;
     }
   }
 
@@ -114,13 +124,16 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       if (widget.storage.biometricEnabled && _unlocked) {
-        _pausedAt ??= DateTime.now();
+        _pausedAt ??= _currentTime();
       }
     } else if (state == AppLifecycleState.resumed) {
       if (!widget.storage.biometricEnabled) {
         _pausedAt = null;
         if (!_unlocked && mounted) {
-          setState(() => _unlocked = true);
+          setState(() {
+            _unlocked = true;
+            _hasUnlockedOnce = true;
+          });
         }
         return;
       }
@@ -128,7 +141,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
       _pausedAt = null;
       if (_unlocked) {
         if (pausedAt != null &&
-            DateTime.now().difference(pausedAt) >= widget.gracePeriod) {
+            _currentTime().difference(pausedAt) >= widget.gracePeriod) {
           if (mounted) setState(() => _unlocked = false);
           _unlock();
         }
@@ -174,7 +187,10 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
 
   Future<void> _unlock() async {
     if (!widget.storage.biometricEnabled) {
-      setState(() => _unlocked = true);
+      setState(() {
+        _unlocked = true;
+        _hasUnlockedOnce = true;
+      });
       return;
     }
     if (_authenticating) return;
@@ -183,16 +199,20 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
       _error = null;
     });
     try {
-      final ok = await _auth.authenticate(
-        localizedReason: 'Unlock myipo',
-        options: const AuthenticationOptions(
-          biometricOnly: false,
-          stickyAuth: true,
-        ),
-      );
+      final authenticator = widget.authenticate;
+      final ok = authenticator != null
+          ? await authenticator()
+          : await _auth.authenticate(
+              localizedReason: 'Unlock myipo',
+              options: const AuthenticationOptions(
+                biometricOnly: false,
+                stickyAuth: true,
+              ),
+            );
       if (mounted) {
         setState(() {
           _unlocked = ok;
+          if (ok) _hasUnlockedOnce = true;
           _authenticating = false;
           _error = ok ? null : 'Authentication cancelled';
         });
@@ -209,7 +229,26 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (_unlocked) return MainShell(storage: widget.storage);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (_hasUnlockedOnce)
+          Offstage(
+            offstage: !_unlocked,
+            child: TickerMode(
+              enabled: _unlocked,
+              child: AbsorbPointer(
+                absorbing: !_unlocked,
+                child: _child,
+              ),
+            ),
+          ),
+        if (!_unlocked) _buildLockScreen(context),
+      ],
+    );
+  }
+
+  Widget _buildLockScreen(BuildContext context) {
     final hasError = _error != null;
     return Scaffold(
       backgroundColor: context.appBg,
@@ -336,7 +375,9 @@ class _MainShellState extends State<MainShell> {
         );
     _resultTabRequest.value = ResultTabRequest(
       tabIndex: hasVerified ? 0 : 1,
-      guestIssueId: hasVerified ? null : ipo?.id,
+      guestIssueId: ipo?.id,
+      issueSymbol: ipo?.symbol,
+      companyName: ipo?.companyName,
     );
     _setIndex(2);
   }

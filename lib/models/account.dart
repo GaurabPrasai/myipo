@@ -62,6 +62,13 @@ class Account {
   bool get isReadyToApply =>
       isVerified && hasCredentials && hasValidDemat && !hasExpiryWarning;
 
+  /// Non-secret key capturing identity, status, expiry flags, and credential
+  /// changes so listeners know when to re-fetch account-scoped open IPOs.
+  String get authStateKey =>
+      '$id|$dpClientId|$username|$isVerified|$isActive|'
+      '$passwordExpired|$accountExpired|$dematExpired|'
+      '${Object.hash(password, crn, pin)}';
+
   static bool isValidBoid(String value) => _boidPattern.hasMatch(value);
 
   static bool isValidDemat(String value) => _dematPattern.hasMatch(value);

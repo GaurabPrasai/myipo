@@ -184,10 +184,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
     super.dispose();
   }
 
-  String? _apiAccountKeyFor(Account? account) {
-    if (account == null) return null;
-    return '${account.id}|${account.dpClientId}|${account.username}|${account.isVerified}|${account.isActive}';
-  }
+  String? _apiAccountKeyFor(Account? account) => account?.authStateKey;
 
   void _onStorageChanged() {
     if (!mounted) return;
@@ -243,9 +240,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
     final prevKey = _lastApiAccountKey;
     _lastApiAccountKey = nextKey;
 
-    if (nextAccount != null &&
-        prevKey != nextKey &&
-        (prevKey == null || _ipos.isEmpty)) {
+    if (nextAccount != null && prevKey != nextKey) {
       unawaited(_loadIpos());
     }
     setState(() {});

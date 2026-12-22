@@ -1,0 +1,127 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:myipo/models/account.dart';
+import 'package:myipo/screens/bulk_result_screen.dart';
+import 'package:myipo/services/ipo_api_service.dart';
+import 'package:myipo/services/storage_service.dart';
+import 'package:myipo/theme/app_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+http.Response _json(Object body, {Map<String, String> headers = const {}}) =>
+    http.Response(
+      jsonEncode(body),
+      200,
+      headers: {'content-type': 'application/json; charset=utf-8', ...headers},
+    );
+
+Account _acct(String id, String username) => Account(
+  id: id,
+  name: 'User $id',
+  boid: '0000000$id',
+  demat: '130112000000000$id',
+  dpClientId: '146',
+  dpName: 'Test Capital',
+  username: username,
+  crn: 'CRN$id',
+  pin: '1234',
+  password: 'pw$id',
+  isActive: true,
+  isVerified: true,
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'BulkResultScreen skips active/search for loaded accounts without a formId',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = await StorageService.createForTesting(
+        prefs: prefs,
+        secure: const FlutterSecureStorage(),
+      );
+      await storage.saveAccount(_acct('1', 'user1'));
+      await storage.saveAccount(_acct('2', 'user2'));
+
+      var searchCalls = 0;
+      var detailCalls = 0;
+
+      final api = IpoApiService(
+        wafRetryDelay: Duration.zero,
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/meroShare/auth/')) {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            return _json(
+              <String, Object>{},
+              headers: {'authorization': 'tok-${body['username']}'},
+            );
+          }
+          if (request.url.path.endsWith('/applicantForm/active/search/')) {
+            searchCalls++;
+            final auth = request.headers['Authorization'];
+            if (auth == 'tok-user1') {
+              return _json({
+                'object': [
+                  {
+                    'companyShareId': 900,
+                    'applicantFormId': 555,
+                    'companyName': 'Example Hydro Ltd',
+                    'scrip': 'EHL',
+                    'shareTypeName': 'IPO',
+                    'issueOpenDate': '2026-12-01',
+                    'issueCloseDate': '2026-12-05',
+                    'minPrice': 100,
+                    'minUnit': 10,
+                  },
+                ],
+              });
+            }
+            // user2 succeeded during _loadTier1 but did not apply for 900.
+            return _json({'object': <Object>[]});
+          }
+          if (request.url.path.endsWith('/applicantForm/report/detail/555')) {
+            detailCalls++;
+            return _json({
+              'statusName': 'ALLOTED',
+              'receivedKitta': 10,
+            });
+          }
+          return http.Response('unexpected ${request.url.path}', 404);
+        }),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: BulkResultScreen(
+            storage: storage,
+            apiService: api,
+            tier1Delay: Duration.zero,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // One active/search per account during _loadTier1.
+      expect(searchCalls, 2);
+      expect(find.text('Example Hydro Ltd'), findsOneWidget);
+
+      await tester.tap(find.textContaining('Check Results  ·  2 accounts'));
+      await tester.pumpAndSettle();
+
+      // No redundant active/search during checkResults; only detail for user1.
+      expect(searchCalls, 2);
+      expect(detailCalls, 1);
+      // Both the table and the result summary sheet show the outcomes.
+      expect(find.text('10 shares'), findsAtLeastNWidgets(1));
+      expect(find.text('Not applied'), findsAtLeastNWidgets(1));
+    },
+  );
+}

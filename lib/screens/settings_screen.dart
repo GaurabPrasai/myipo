@@ -151,8 +151,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (ok != true) return;
+    if (widget.storage.biometricEnabled) {
+      try {
+        final authed = await _auth.authenticate(
+          localizedReason: 'Authenticate to clear all local data',
+          options: const AuthenticationOptions(
+            biometricOnly: false,
+            stickyAuth: true,
+          ),
+        );
+        if (!authed) return;
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Authentication required to clear data'),
+          ),
+        );
+        return;
+      }
+    }
+    if (!mounted) return;
+    final themeNotifier = context.read<ThemeNotifier>();
     IpoApiService.instance.clearAllTokens();
     await widget.storage.clearAll();
+    final systemIsDark =
+        WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+            Brightness.dark;
+    themeNotifier.setDark(systemIsDark);
     if (!mounted) return;
     setState(() {});
     HapticFeedback.heavyImpact();

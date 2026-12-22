@@ -18,17 +18,29 @@ import '../widgets/shared_widgets.dart';
 class ResultTabRequest {
   final int tabIndex;
   final String? guestIssueId;
+  final String? issueSymbol;
+  final String? companyName;
 
-  const ResultTabRequest({required this.tabIndex, this.guestIssueId});
+  const ResultTabRequest({
+    required this.tabIndex,
+    this.guestIssueId,
+    this.issueSymbol,
+    this.companyName,
+  });
 }
 
 class BulkResultScreen extends StatefulWidget {
   final StorageService storage;
   final ValueNotifier<ResultTabRequest?>? tabRequest;
+  final IpoApiService? apiService;
+  final Duration? tier1Delay;
+
   const BulkResultScreen({
     super.key,
     required this.storage,
     this.tabRequest,
+    this.apiService,
+    this.tier1Delay,
   });
 
   @override
@@ -41,11 +53,14 @@ class _BulkResultScreenState extends State<BulkResultScreen>
   final GlobalKey<_GuestCheckPanelState> _guestKey =
       GlobalKey<_GuestCheckPanelState>();
 
+  IpoApiService get _api => widget.apiService ?? IpoApiService.instance;
+
   // ── Tier 1: saved MeroShare accounts (no CAPTCHA) ──────────────────────────
   List<Ipo> _resultIpos = [];
   Ipo? _selectedIpo;
   final Set<String> _selectedAccountIds = {};
   final Map<String, Map<String, String>> _formIdsByAccount = {};
+  final Set<String> _loadedFormIdsAccounts = {};
   bool _preferAllAccounts = true;
   Set<String> _loadedEligibleIds = {};
   Map<String, IpoResult> _results = {};
@@ -56,6 +71,8 @@ class _BulkResultScreenState extends State<BulkResultScreen>
   bool _adding = false;
   String? _tier1Error;
   int _doneCount = 0;
+  ResultTabRequest? _pendingTier1Request;
+  String? _pendingGuestIssueId;
   late int _lastResetEpoch;
   late int _lastAccountsRevision;
   late int _lastTradesRevision;
@@ -83,6 +100,13 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     if (initialRequest != null) {
       widget.tabRequest!.value = null;
       _tab = initialRequest.tabIndex.clamp(0, 1);
+      if (_tab == 1) {
+        _pendingGuestIssueId = initialRequest.guestIssueId;
+      } else if (initialRequest.guestIssueId != null ||
+          (initialRequest.issueSymbol?.isNotEmpty ?? false) ||
+          (initialRequest.companyName?.isNotEmpty ?? false)) {
+        _pendingTier1Request = initialRequest;
+      }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadTier1();
@@ -101,7 +125,79 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     if (request == null) return;
     widget.tabRequest!.value = null;
     if (!mounted) return;
-    _onTabChanged(request.tabIndex.clamp(0, 1));
+    final targetTab = request.tabIndex.clamp(0, 1);
+    if (targetTab == 1) {
+      setState(() {
+        _pendingTier1Request = null;
+        _pendingGuestIssueId = request.guestIssueId;
+        _tab = 1;
+      });
+      return;
+    }
+
+    final hasTargetIssue = (request.guestIssueId?.isNotEmpty ?? false) ||
+        (request.issueSymbol?.isNotEmpty ?? false) ||
+        (request.companyName?.isNotEmpty ?? false);
+    if (hasTargetIssue) {
+      if (_tier1Loaded && !_loadingTier1) {
+        _applyTier1Request(request);
+      } else {
+        setState(() {
+          _pendingTier1Request = request;
+          _tab = 0;
+        });
+        _onTabChanged(0);
+      }
+    } else {
+      _onTabChanged(0);
+    }
+  }
+
+  Ipo? _matchResultIpo(ResultTabRequest request) {
+    final id = request.guestIssueId?.trim() ?? '';
+    final sym = request.issueSymbol?.trim().toLowerCase() ?? '';
+    final name = request.companyName?.trim().toLowerCase() ?? '';
+    if (id.isNotEmpty) {
+      for (final ipo in _resultIpos) {
+        if (ipo.id == id) return ipo;
+      }
+    }
+    if (sym.isNotEmpty) {
+      for (final ipo in _resultIpos) {
+        if (ipo.symbol.trim().toLowerCase() == sym) return ipo;
+      }
+    }
+    if (name.isNotEmpty) {
+      for (final ipo in _resultIpos) {
+        if (ipo.companyName.trim().toLowerCase() == name) return ipo;
+      }
+    }
+    return null;
+  }
+
+  void _applyTier1Request(ResultTabRequest request) {
+    final match = _matchResultIpo(request);
+    if (match != null) {
+      setState(() {
+        _pendingTier1Request = null;
+        _pendingGuestIssueId = null;
+        _tab = 0;
+        _selectedIpo = match;
+        _results.clear();
+        _doneCount = 0;
+      });
+    } else if ((request.guestIssueId?.isNotEmpty ?? false)) {
+      setState(() {
+        _pendingTier1Request = null;
+        _pendingGuestIssueId = request.guestIssueId;
+        _tab = 1;
+      });
+    } else {
+      setState(() {
+        _pendingTier1Request = null;
+        _tab = 0;
+      });
+    }
   }
 
   void _onStorageChanged() {
@@ -116,6 +212,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
         _selectedIpo = null;
         _selectedAccountIds.clear();
         _formIdsByAccount.clear();
+        _loadedFormIdsAccounts.clear();
         _loadedEligibleIds = {};
         _results = {};
         _tier1Error = null;
@@ -124,6 +221,8 @@ class _BulkResultScreenState extends State<BulkResultScreen>
         _doneCount = 0;
         _checking = false;
         _adding = false;
+        _pendingTier1Request = null;
+        _pendingGuestIssueId = null;
       });
       return;
     }
@@ -141,6 +240,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
             _resultIpos = [];
             _selectedIpo = null;
             _formIdsByAccount.clear();
+            _loadedFormIdsAccounts.clear();
             _loadedEligibleIds = {};
             _results = {};
             _tier1Error = null;
@@ -205,16 +305,16 @@ class _BulkResultScreenState extends State<BulkResultScreen>
 
       final issueMap = <String, Ipo>{};
       final formIds = <String, Map<String, String>>{};
+      final loadedAccounts = <String>{};
       final rng = Random();
       String? firstError;
       var successes = 0;
       for (var i = 0; i < eligible.length; i++) {
         final account = eligible[i];
         try {
-          final records = await IpoApiService.instance.fetchResultIssueRecords(
-            account: account,
-          );
+          final records = await _api.fetchResultIssueRecords(account: account);
           successes++;
+          loadedAccounts.add(account.id);
           final accountFormIds = formIds.putIfAbsent(
             account.id,
             () => <String, String>{},
@@ -234,8 +334,12 @@ class _BulkResultScreenState extends State<BulkResultScreen>
               : 'Could not load result issues right now.';
         }
         if (i < eligible.length - 1) {
-          await Future<void>.delayed(Duration(milliseconds: 250 + rng.nextInt(151)));
-          if (!mounted) return;
+          final delay = widget.tier1Delay ??
+              Duration(milliseconds: 250 + rng.nextInt(151));
+          if (delay > Duration.zero) {
+            await Future<void>.delayed(delay);
+            if (!mounted) return;
+          }
         }
       }
 
@@ -253,12 +357,19 @@ class _BulkResultScreenState extends State<BulkResultScreen>
         _formIdsByAccount
           ..clear()
           ..addAll(formIds);
+        _loadedFormIdsAccounts
+          ..clear()
+          ..addAll(loadedAccounts);
         _resultIpos = ipos;
         _selectedIpo = ipos.isNotEmpty ? ipos.first : null;
         _tier1Error = successes == 0 && ipos.isEmpty
             ? (firstError ?? 'Could not load result issues right now.')
             : firstError;
       });
+      final pending = _pendingTier1Request;
+      if (pending != null) {
+        _applyTier1Request(pending);
+      }
     } finally {
       _tier1InFlight = false;
     }
@@ -317,20 +428,36 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     final rng = Random();
     for (var i = 0; i < accounts.length; i++) {
       final account = accounts[i];
-      final result = await IpoApiService.instance.checkResult(
-        account: account,
-        ipo: ipo,
-        applicantFormId: _formIdsByAccount[account.id]?[ipo.id],
-      );
+      final cachedFormId = _formIdsByAccount[account.id]?[ipo.id];
+      final IpoResult result;
+      var skippedNetwork = false;
+      if (cachedFormId == null && _loadedFormIdsAccounts.contains(account.id)) {
+        skippedNetwork = true;
+        result = IpoResult(
+          accountId: account.id,
+          ipoId: ipo.id,
+          isAllotted: false,
+          status: 'not_applied',
+        );
+      } else {
+        result = await _api.checkResult(
+          account: account,
+          ipo: ipo,
+          applicantFormId: cachedFormId,
+        );
+      }
       if (!mounted) return;
       setState(() {
         _results[account.id] = result;
         _doneCount++;
       });
-      if (i < accounts.length - 1) {
-        final delayMs = 600 + rng.nextInt(300);
-        await Future<void>.delayed(Duration(milliseconds: delayMs));
-        if (!mounted) return;
+      if (!skippedNetwork && i < accounts.length - 1) {
+        final delay = widget.tier1Delay ??
+            Duration(milliseconds: 600 + rng.nextInt(300));
+        if (delay > Duration.zero) {
+          await Future<void>.delayed(delay);
+          if (!mounted) return;
+        }
       }
     }
     if (!mounted) return;
@@ -525,7 +652,15 @@ class _BulkResultScreenState extends State<BulkResultScreen>
           Expanded(
             child: _tab == 0
                 ? _buildTier1(context)
-                : _GuestCheckPanel(key: _guestKey),
+                : _GuestCheckPanel(
+                    key: _guestKey,
+                    pendingIssueId: _pendingGuestIssueId,
+                    onPendingIssueConsumed: () {
+                      if (mounted) {
+                        setState(() => _pendingGuestIssueId = null);
+                      }
+                    },
+                  ),
           ),
         ],
       ),
@@ -815,7 +950,7 @@ class _ResultTable extends StatelessWidget {
                   ),
                 ),
                 SizedBox(
-                  width: 104,
+                  width: 112,
                   child: Text(
                     'RESULT',
                     textAlign: TextAlign.right,
@@ -953,10 +1088,14 @@ class _ResultRow extends StatelessWidget {
                     ),
                   ),
                   SizedBox(
-                    width: 104,
+                    width: 112,
                     child: Align(
                       alignment: Alignment.centerRight,
-                      child: statusWidget,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: statusWidget,
+                      ),
                     ),
                   ),
                 ],
@@ -1674,7 +1813,13 @@ class _ProgressBar extends StatelessWidget {
 // ── Tier 2: BOID Guest Check Panel ───────────────────────────────────────────
 
 class _GuestCheckPanel extends StatefulWidget {
-  const _GuestCheckPanel({super.key});
+  final String? pendingIssueId;
+  final VoidCallback? onPendingIssueConsumed;
+  const _GuestCheckPanel({
+    super.key,
+    this.pendingIssueId,
+    this.onPendingIssueConsumed,
+  });
 
   @override
   State<_GuestCheckPanel> createState() => _GuestCheckPanelState();
@@ -1686,6 +1831,8 @@ class _GuestCheckPanelState extends State<_GuestCheckPanel> {
   String? _error;
   GuestResultSession? _session;
   bool _publishedOnly = true;
+  String? _highlightedIssueId;
+  String? _handledPendingIssueId;
 
   IpoResultService get _service => IpoResultService.instance;
 
@@ -1694,6 +1841,42 @@ class _GuestCheckPanelState extends State<_GuestCheckPanel> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _load();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _GuestCheckPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pendingIssueId != null &&
+        widget.pendingIssueId != oldWidget.pendingIssueId) {
+      _handledPendingIssueId = null;
+      _maybeOpenPendingIssue();
+    }
+  }
+
+  void _maybeOpenPendingIssue() {
+    final targetId = widget.pendingIssueId?.trim();
+    final session = _session;
+    if (targetId == null || targetId.isEmpty || session == null) return;
+    if (_handledPendingIssueId == targetId) return;
+
+    GuestIssue? match;
+    for (final issue in session.issues) {
+      if (issue.id == targetId) {
+        match = issue;
+        break;
+      }
+    }
+    _handledPendingIssueId = targetId;
+    widget.onPendingIssueConsumed?.call();
+    if (match == null) return;
+    final found = match;
+    setState(() {
+      _highlightedIssueId = found.id;
+      if (!found.resultAvailable) _publishedOnly = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _openCheckSheet(found);
     });
   }
 
@@ -1716,6 +1899,7 @@ class _GuestCheckPanelState extends State<_GuestCheckPanel> {
         _loading = false;
         _error = null;
       });
+      _maybeOpenPendingIssue();
     } catch (e) {
       if (!mounted) return;
       if (silent && _session != null) return;
@@ -1884,6 +2068,7 @@ class _GuestCheckPanelState extends State<_GuestCheckPanel> {
               padding: const EdgeInsets.only(bottom: 8),
               child: _GuestIssueCard(
                 issue: issue,
+                highlighted: _highlightedIssueId == issue.id,
                 onTap: () => _openCheckSheet(issue),
               ),
             ),
@@ -1903,12 +2088,24 @@ class _GuestCheckPanelState extends State<_GuestCheckPanel> {
 
 class _GuestIssueCard extends StatelessWidget {
   final GuestIssue issue;
+  final bool highlighted;
   final VoidCallback onTap;
-  const _GuestIssueCard({required this.issue, required this.onTap});
+  const _GuestIssueCard({
+    required this.issue,
+    this.highlighted = false,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return SurfaceCard(
+    return Container(
+      decoration: highlighted
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: context.appAccent, width: 1.5),
+            )
+          : null,
+      child: SurfaceCard(
       onTap: onTap,
       padding: const EdgeInsets.all(13),
       child: Row(
@@ -1981,6 +2178,7 @@ class _GuestIssueCard extends StatelessWidget {
             color: context.appInkLight,
           ),
         ],
+      ),
       ),
     );
   }
