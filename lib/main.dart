@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
 import 'models/ipo.dart';
+import 'services/ipo_api_service.dart';
 import 'services/storage_service.dart';
 import 'services/notification_service.dart';
 import 'screens/dashboard_screen.dart';
@@ -21,6 +22,7 @@ void main() async {
     ),
   );
   final storage = await StorageService.getInstance();
+  IpoApiService.instance.attachStorage(storage);
   await NotificationService.instance.initialize();
 
   // Never block launch on network calls; MeroShare auth happens lazily.
@@ -29,9 +31,8 @@ void main() async {
   bool isDarkMode = storage.isDarkMode;
   if (!storage.hasDarkModePreference()) {
     // Use system brightness as default
-    final brightness = MediaQueryData.fromView(
-      WidgetsBinding.instance.window.platformDispatcher.views.first,
-    ).platformBrightness;
+    final brightness =
+        WidgetsBinding.instance.platformDispatcher.platformBrightness;
     isDarkMode = brightness == Brightness.dark;
   }
 
@@ -57,7 +58,7 @@ class NepseIpoApp extends StatelessWidget {
       selector: (_, notifier) => notifier.mode,
       builder: (context, themeMode, _) {
         return MaterialApp(
-          title: 'NEPSE IPO',
+          title: 'myipo',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,
           darkTheme: AppTheme.dark,
@@ -71,7 +72,12 @@ class NepseIpoApp extends StatelessWidget {
 
 class AppLockGate extends StatefulWidget {
   final StorageService storage;
-  const AppLockGate({super.key, required this.storage});
+  final Duration gracePeriod;
+  const AppLockGate({
+    super.key,
+    required this.storage,
+    this.gracePeriod = const Duration(seconds: 30),
+  });
 
   @override
   State<AppLockGate> createState() => _AppLockGateState();
@@ -81,6 +87,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   final _auth = LocalAuthentication();
   bool _unlocked = false;
   bool _authenticating = false;
+  DateTime? _pausedAt;
   String? _error;
   ThemeMode _lastAppliedTheme = ThemeMode.light; // ✅ Track last applied theme
 
@@ -105,12 +112,29 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused && widget.storage.biometricEnabled) {
-      setState(() => _unlocked = false);
-    } else if (state == AppLifecycleState.resumed &&
-        widget.storage.biometricEnabled &&
-        !_unlocked) {
-      _unlock();
+    if (state == AppLifecycleState.paused) {
+      if (widget.storage.biometricEnabled && _unlocked) {
+        _pausedAt ??= DateTime.now();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (!widget.storage.biometricEnabled) {
+        _pausedAt = null;
+        if (!_unlocked && mounted) {
+          setState(() => _unlocked = true);
+        }
+        return;
+      }
+      final pausedAt = _pausedAt;
+      _pausedAt = null;
+      if (_unlocked) {
+        if (pausedAt != null &&
+            DateTime.now().difference(pausedAt) >= widget.gracePeriod) {
+          if (mounted) setState(() => _unlocked = false);
+          _unlock();
+        }
+      } else {
+        _unlock();
+      }
     }
   }
 
@@ -160,7 +184,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
     });
     try {
       final ok = await _auth.authenticate(
-        localizedReason: 'Unlock NEPSE IPO',
+        localizedReason: 'Unlock myipo',
         options: const AuthenticationOptions(
           biometricOnly: false,
           stickyAuth: true,
@@ -279,18 +303,24 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _index = 0;
   final ValueNotifier<Ipo?> _applyIpoRequest = ValueNotifier<Ipo?>(null);
+  final ValueNotifier<ResultTabRequest?> _resultTabRequest =
+      ValueNotifier<ResultTabRequest?>(null);
 
   late final List<Widget> _screens = [
     DashboardScreen(
       storage: widget.storage,
       onNavigate: _setIndex,
       onOpenIpo: _openIpoForApply,
+      onOpenResult: _openResultFromDashboard,
     ),
     BulkApplyScreen(
       storage: widget.storage,
       prefillIpo: _applyIpoRequest,
     ),
-    BulkResultScreen(storage: widget.storage),
+    BulkResultScreen(
+      storage: widget.storage,
+      tabRequest: _resultTabRequest,
+    ),
     AccountsScreen(storage: widget.storage),
     SettingsScreen(storage: widget.storage),
   ];
@@ -300,9 +330,21 @@ class _MainShellState extends State<MainShell> {
     _setIndex(1);
   }
 
+  void _openResultFromDashboard([Ipo? ipo]) {
+    final hasVerified = widget.storage.getAccounts().any(
+          (a) => a.isVerified && a.hasCredentials && a.isActive,
+        );
+    _resultTabRequest.value = ResultTabRequest(
+      tabIndex: hasVerified ? 0 : 1,
+      guestIssueId: hasVerified ? null : ipo?.id,
+    );
+    _setIndex(2);
+  }
+
   @override
   void dispose() {
     _applyIpoRequest.dispose();
+    _resultTabRequest.dispose();
     super.dispose();
   }
 

@@ -7,9 +7,9 @@ import '../models/ipo.dart';
 import '../models/portfolio.dart';
 import '../screens/portfolio_screen.dart';
 import '../services/ipo_api_service.dart';
+import '../services/iporesult_service.dart';
 import '../services/notification_service.dart';
 import '../services/storage_service.dart';
-import '../services/headless_scraper.dart';
 import '../theme/app_theme.dart';
 import '../utils/portfolio_math.dart';
 import '../widgets/shared_widgets.dart';
@@ -18,11 +18,13 @@ class DashboardScreen extends StatefulWidget {
   final StorageService storage;
   final ValueChanged<int> onNavigate;
   final ValueChanged<Ipo> onOpenIpo;
+  final ValueChanged<Ipo?> onOpenResult;
   const DashboardScreen({
     super.key,
     required this.storage,
     required this.onNavigate,
     required this.onOpenIpo,
+    required this.onOpenResult,
   });
 
   @override
@@ -36,6 +38,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   bool _initialLoad = true;
   bool _refreshing = false;
   String? _error;
+  late int _lastResetEpoch;
+  String? _lastApiAccountKey;
 
   @override
   bool get wantKeepAlive => true;
@@ -43,7 +47,50 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void initState() {
     super.initState();
+    _lastResetEpoch = widget.storage.dataResetEpoch;
+    _lastApiAccountKey = _apiAccountKeyFor(_apiAccount);
+    widget.storage.addListener(_onStorageChanged);
     _loadWithCache();
+  }
+
+  @override
+  void dispose() {
+    widget.storage.removeListener(_onStorageChanged);
+    super.dispose();
+  }
+
+  String? _apiAccountKeyFor(Account? account) {
+    if (account == null) return null;
+    return '${account.id}|${account.dpClientId}|${account.username}|${account.isVerified}|${account.isActive}';
+  }
+
+  void _onStorageChanged() {
+    if (!mounted) return;
+    final resetEpoch = widget.storage.dataResetEpoch;
+    if (resetEpoch != _lastResetEpoch) {
+      _lastResetEpoch = resetEpoch;
+      _lastApiAccountKey = _apiAccountKeyFor(_apiAccount);
+      setState(() {
+        _openIpos = [];
+        _resultIpos = [];
+        _error = null;
+        _initialLoad = false;
+        _refreshing = false;
+      });
+      return;
+    }
+
+    final nextAccount = _apiAccount;
+    final nextKey = _apiAccountKeyFor(nextAccount);
+    final prevKey = _lastApiAccountKey;
+    _lastApiAccountKey = nextKey;
+
+    if (nextAccount != null &&
+        prevKey != nextKey &&
+        (prevKey == null || _openIpos.isEmpty)) {
+      unawaited(_fetchOpenIpos());
+    }
+    setState(() {});
   }
 
   Account? get _apiAccount {
@@ -86,8 +133,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       setState(() => _initialLoad = false);
     }
 
-    // Scrape published results in the background so it never blocks startup.
-    unawaited(_scrapeHeadless());
+    // Fetch published public results in the background so it never blocks startup.
+    unawaited(_fetchPublicResults());
   }
 
   Future<void> _fetchOpenIpos() async {
@@ -110,11 +157,26 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
-  Future<void> _scrapeHeadless() async {
+  Future<void> _fetchPublicResults() async {
     try {
-      final scrapedData = await HeadlessScraper.instance
-          .scrapeResultsHeadless();
-      final resultIpos = _convertScrapedDataToIpos(scrapedData);
+      final session = await IpoResultService.instance.fetchGuestIssues();
+      final now = DateTime.now();
+      final resultIpos = session.issues
+          .map(
+            (issue) => Ipo(
+              id: issue.id,
+              companyName: issue.name,
+              symbol: issue.scrip,
+              type: 'IPO',
+              openDate: now,
+              closeDate: now,
+              sharePrice: 100.0,
+              minShares: 10,
+              status: 'result_out',
+              resultAvailable: issue.resultAvailable,
+            ),
+          )
+          .toList();
 
       if (mounted && resultIpos.isNotEmpty) {
         setState(() {
@@ -127,42 +189,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
-  List<Ipo> _convertScrapedDataToIpos(dynamic data) {
-    try {
-      // data is already parsed from scrapeFileUploaded()
-      if (data == null) return [];
-
-      final Map<String, dynamic> obj = data as Map<String, dynamic>;
-      final body = obj['body'] as Map<String, dynamic>?;
-      final companyShareList = body?['companyShareList'] as List? ?? [];
-
-      return companyShareList
-          .map(
-            (item) => Ipo(
-              id: item['id'].toString(),
-              companyName: item['name'] ?? '',
-              symbol: item['scrip'] ?? '',
-              type: 'IPO',
-              openDate: DateTime.now(),
-              closeDate: DateTime.now(),
-              sharePrice: 100.0,
-              minShares: 10,
-              status: 'result_out',
-              resultAvailable: item['isFileUploaded'] == true,
-            ),
-          )
-          .toList();
-    } catch (_) {
-      return [];
-    }
-  }
-
   Future<void> _fetch({bool isRefresh = false}) async {
     if (isRefresh) {
       setState(() => _refreshing = true);
     }
     try {
-      unawaited(_scrapeHeadless());
+      unawaited(_fetchPublicResults());
       final account = _apiAccount;
       if (account == null) {
         if (mounted) {
@@ -430,7 +462,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           padding: const EdgeInsets.only(bottom: 10),
                           child: _ResultCard(
                             ipo: ipo,
-                            onTap: () => widget.onNavigate(2),
+                            onTap: () => widget.onOpenResult(ipo),
                           ),
                         ),
                       ),
@@ -440,7 +472,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         padding: const EdgeInsets.only(top: 2),
                         child: Center(
                           child: TextButton.icon(
-                            onPressed: () => widget.onNavigate(2),
+                            onPressed: () => widget.onOpenResult(null),
                             icon: const Icon(
                               Icons.arrow_forward_rounded,
                               size: 15,

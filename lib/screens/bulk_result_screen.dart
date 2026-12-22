@@ -14,9 +14,22 @@ import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/shared_widgets.dart';
 
+/// Cross-tab navigation request sent from Dashboard into [BulkResultScreen].
+class ResultTabRequest {
+  final int tabIndex;
+  final String? guestIssueId;
+
+  const ResultTabRequest({required this.tabIndex, this.guestIssueId});
+}
+
 class BulkResultScreen extends StatefulWidget {
   final StorageService storage;
-  const BulkResultScreen({super.key, required this.storage});
+  final ValueNotifier<ResultTabRequest?>? tabRequest;
+  const BulkResultScreen({
+    super.key,
+    required this.storage,
+    this.tabRequest,
+  });
 
   @override
   State<BulkResultScreen> createState() => _BulkResultScreenState();
@@ -32,6 +45,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
   List<Ipo> _resultIpos = [];
   Ipo? _selectedIpo;
   final Set<String> _selectedAccountIds = {};
+  final Map<String, Map<String, String>> _formIdsByAccount = {};
   bool _preferAllAccounts = true;
   Set<String> _loadedEligibleIds = {};
   Map<String, IpoResult> _results = {};
@@ -42,6 +56,9 @@ class _BulkResultScreenState extends State<BulkResultScreen>
   bool _adding = false;
   String? _tier1Error;
   int _doneCount = 0;
+  late int _lastResetEpoch;
+  late int _lastAccountsRevision;
+  late int _lastTradesRevision;
 
   @override
   bool get wantKeepAlive => true;
@@ -56,10 +73,95 @@ class _BulkResultScreenState extends State<BulkResultScreen>
   @override
   void initState() {
     super.initState();
+    _lastResetEpoch = widget.storage.dataResetEpoch;
+    _lastAccountsRevision = widget.storage.accountsRevision;
+    _lastTradesRevision = widget.storage.tradesRevision;
+    widget.storage.addListener(_onStorageChanged);
+    widget.tabRequest?.addListener(_handleTabRequest);
     _reconcileSelection();
+    final initialRequest = widget.tabRequest?.value;
+    if (initialRequest != null) {
+      widget.tabRequest!.value = null;
+      _tab = initialRequest.tabIndex.clamp(0, 1);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadTier1();
     });
+  }
+
+  @override
+  void dispose() {
+    widget.storage.removeListener(_onStorageChanged);
+    widget.tabRequest?.removeListener(_handleTabRequest);
+    super.dispose();
+  }
+
+  void _handleTabRequest() {
+    final request = widget.tabRequest?.value;
+    if (request == null) return;
+    widget.tabRequest!.value = null;
+    if (!mounted) return;
+    _onTabChanged(request.tabIndex.clamp(0, 1));
+  }
+
+  void _onStorageChanged() {
+    if (!mounted) return;
+    final resetEpoch = widget.storage.dataResetEpoch;
+    if (resetEpoch != _lastResetEpoch) {
+      _lastResetEpoch = resetEpoch;
+      _lastAccountsRevision = widget.storage.accountsRevision;
+      _lastTradesRevision = widget.storage.tradesRevision;
+      setState(() {
+        _resultIpos = [];
+        _selectedIpo = null;
+        _selectedAccountIds.clear();
+        _formIdsByAccount.clear();
+        _loadedEligibleIds = {};
+        _results = {};
+        _tier1Error = null;
+        _tier1Loaded = false;
+        _loadingTier1 = false;
+        _doneCount = 0;
+        _checking = false;
+        _adding = false;
+      });
+      return;
+    }
+
+    final accountsRev = widget.storage.accountsRevision;
+    if (accountsRev != _lastAccountsRevision) {
+      _lastAccountsRevision = accountsRev;
+      _reconcileSelection();
+      final eligibleIds = _eligibleAccounts.map((a) => a.id).toSet();
+      final changed = eligibleIds.length != _loadedEligibleIds.length ||
+          !eligibleIds.containsAll(_loadedEligibleIds);
+      if (!_tier1InFlight && !_checking && changed) {
+        if (eligibleIds.isEmpty) {
+          setState(() {
+            _resultIpos = [];
+            _selectedIpo = null;
+            _formIdsByAccount.clear();
+            _loadedEligibleIds = {};
+            _results = {};
+            _tier1Error = null;
+            _tier1Loaded = true;
+            _loadingTier1 = false;
+            _doneCount = 0;
+          });
+        } else {
+          _loadTier1();
+        }
+        return;
+      }
+      setState(() {});
+      return;
+    }
+
+    final tradesRev = widget.storage.tradesRevision;
+    if (tradesRev != _lastTradesRevision) {
+      _lastTradesRevision = tradesRev;
+      setState(() {});
+    }
   }
 
   void _reconcileSelection() {
@@ -102,22 +204,38 @@ class _BulkResultScreenState extends State<BulkResultScreen>
       }
 
       final issueMap = <String, Ipo>{};
+      final formIds = <String, Map<String, String>>{};
+      final rng = Random();
       String? firstError;
       var successes = 0;
-      for (final account in eligible) {
+      for (var i = 0; i < eligible.length; i++) {
+        final account = eligible[i];
         try {
-          final list = await IpoApiService.instance.fetchResultIpos(
+          final records = await IpoApiService.instance.fetchResultIssueRecords(
             account: account,
           );
           successes++;
-          for (final ipo in list) {
+          final accountFormIds = formIds.putIfAbsent(
+            account.id,
+            () => <String, String>{},
+          );
+          for (final record in records) {
+            final ipo = record.ipo;
             if (ipo.id.isEmpty) continue;
             issueMap.putIfAbsent(ipo.id, () => ipo);
+            final formId = record.applicantFormId;
+            if (formId != null && formId.isNotEmpty) {
+              accountFormIds[ipo.id] = formId;
+            }
           }
         } catch (e) {
           firstError ??= e is IpoApiException || e is WafChallengeException
               ? e.toString()
               : 'Could not load result issues right now.';
+        }
+        if (i < eligible.length - 1) {
+          await Future<void>.delayed(Duration(milliseconds: 250 + rng.nextInt(151)));
+          if (!mounted) return;
         }
       }
 
@@ -132,6 +250,9 @@ class _BulkResultScreenState extends State<BulkResultScreen>
         _loadingTier1 = false;
         _tier1Loaded = true;
         _loadedEligibleIds = eligible.map((a) => a.id).toSet();
+        _formIdsByAccount
+          ..clear()
+          ..addAll(formIds);
         _resultIpos = ipos;
         _selectedIpo = ipos.isNotEmpty ? ipos.first : null;
         _tier1Error = successes == 0 && ipos.isEmpty
@@ -199,6 +320,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
       final result = await IpoApiService.instance.checkResult(
         account: account,
         ipo: ipo,
+        applicantFormId: _formIdsByAccount[account.id]?[ipo.id],
       );
       if (!mounted) return;
       setState(() {
@@ -1552,8 +1674,7 @@ class _ProgressBar extends StatelessWidget {
 // ── Tier 2: BOID Guest Check Panel ───────────────────────────────────────────
 
 class _GuestCheckPanel extends StatefulWidget {
-  final IpoResultService? service;
-  const _GuestCheckPanel({super.key, this.service});
+  const _GuestCheckPanel({super.key});
 
   @override
   State<_GuestCheckPanel> createState() => _GuestCheckPanelState();
@@ -1566,8 +1687,7 @@ class _GuestCheckPanelState extends State<_GuestCheckPanel> {
   GuestResultSession? _session;
   bool _publishedOnly = true;
 
-  IpoResultService get _service =>
-      widget.service ?? IpoResultService.instance;
+  IpoResultService get _service => IpoResultService.instance;
 
   @override
   void initState() {
@@ -2306,7 +2426,7 @@ class _GuestCheckSheetState extends State<_GuestCheckSheet> {
         key: ValueKey(_captchaData),
         fit: BoxFit.contain,
         gaplessPlayback: true,
-        errorBuilder: (_, __, ___) => _captchaFallback(
+        errorBuilder: (_, _, _) => _captchaFallback(
           'Could not display CAPTCHA',
         ),
       );

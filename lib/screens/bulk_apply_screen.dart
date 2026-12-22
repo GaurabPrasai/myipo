@@ -125,6 +125,10 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
   List<String> _journalPending = const [];
   List<String> _journalMissing = const [];
   bool _journalResultsRestored = false;
+  late int _lastResetEpoch;
+  late int _lastAccountsRevision;
+  String? _lastApiAccountKey;
+  Set<String> _knownEligibleIds = {};
 
   @override
   bool get wantKeepAlive => true;
@@ -150,7 +154,13 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
   @override
   void initState() {
     super.initState();
-    _selectedAccounts.addAll(_eligibleAccounts.map((a) => a.id));
+    final eligibleIds = _eligibleAccounts.map((a) => a.id).toSet();
+    _knownEligibleIds = eligibleIds;
+    _selectedAccounts.addAll(eligibleIds);
+    _lastResetEpoch = widget.storage.dataResetEpoch;
+    _lastAccountsRevision = widget.storage.accountsRevision;
+    _lastApiAccountKey = _apiAccountKeyFor(_apiAccount);
+    widget.storage.addListener(_onStorageChanged);
     widget.prefillIpo?.addListener(_handlePrefillRequest);
 
     final incoming = widget.prefillIpo?.value;
@@ -168,9 +178,77 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
 
   @override
   void dispose() {
+    widget.storage.removeListener(_onStorageChanged);
     widget.prefillIpo?.removeListener(_handlePrefillRequest);
     _queue?.cancel();
     super.dispose();
+  }
+
+  String? _apiAccountKeyFor(Account? account) {
+    if (account == null) return null;
+    return '${account.id}|${account.dpClientId}|${account.username}|${account.isVerified}|${account.isActive}';
+  }
+
+  void _onStorageChanged() {
+    if (!mounted) return;
+    final resetEpoch = widget.storage.dataResetEpoch;
+    if (resetEpoch != _lastResetEpoch) {
+      _lastResetEpoch = resetEpoch;
+      _lastAccountsRevision = widget.storage.accountsRevision;
+      _lastApiAccountKey = _apiAccountKeyFor(_apiAccount);
+      _knownEligibleIds = {};
+      _queue?.cancel();
+      _queue = null;
+      setState(() {
+        _ipos = [];
+        _selectedIpo = null;
+        _pinnedIpo = null;
+        _selectedAccounts.clear();
+        _results = {};
+        _fetchError = null;
+        _activeAccountId = null;
+        _progressDone = 0;
+        _progressTotal = 0;
+        _kittaByIpoId.clear();
+        _kittaOverridesByIpo.clear();
+        _journal = null;
+        _journalPending = const [];
+        _journalMissing = const [];
+        _journalResultsRestored = false;
+        _loading = false;
+        _applying = false;
+        _paused = false;
+        _pauseRequested = false;
+        _cancelRequested = false;
+      });
+      return;
+    }
+
+    final accountsRev = widget.storage.accountsRevision;
+    if (accountsRev == _lastAccountsRevision) return;
+    _lastAccountsRevision = accountsRev;
+
+    final eligibleIds = _eligibleAccounts.map((a) => a.id).toSet();
+    final newlyEligible = eligibleIds.difference(_knownEligibleIds);
+    _knownEligibleIds = eligibleIds;
+
+    if (!_applying && !_paused) {
+      _selectedAccounts
+        ..retainAll(eligibleIds)
+        ..addAll(newlyEligible);
+    }
+
+    final nextAccount = _apiAccount;
+    final nextKey = _apiAccountKeyFor(nextAccount);
+    final prevKey = _lastApiAccountKey;
+    _lastApiAccountKey = nextKey;
+
+    if (nextAccount != null &&
+        prevKey != nextKey &&
+        (prevKey == null || _ipos.isEmpty)) {
+      unawaited(_loadIpos());
+    }
+    setState(() {});
   }
 
   void _handlePrefillRequest() {
@@ -1195,8 +1273,6 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       ),
     );
   }
-
-  // __APPEND_WIDGETS_2__
 }
 
 // ── Summary & progress ───────────────────────────────────────────────────────

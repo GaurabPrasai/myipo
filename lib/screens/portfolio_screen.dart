@@ -22,6 +22,18 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   @override
   void initState() {
     super.initState();
+    widget.storage.addListener(_onStorageChanged);
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    widget.storage.removeListener(_onStorageChanged);
+    super.dispose();
+  }
+
+  void _onStorageChanged() {
+    if (!mounted) return;
     _reload();
   }
 
