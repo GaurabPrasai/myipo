@@ -2,10 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
+import '../services/ipo_api_service.dart';
 import '../services/storage_service.dart';
 import '../services/notification_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/shared_widgets.dart';
+
+const String _appVersion = String.fromEnvironment(
+  'APP_VERSION',
+  defaultValue: '0.1.0',
+);
 
 class SettingsScreen extends StatefulWidget {
   final StorageService storage;
@@ -22,38 +28,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    widget.storage.addListener(_onStorageChanged);
     _checkBiometric();
+  }
+
+  @override
+  void dispose() {
+    widget.storage.removeListener(_onStorageChanged);
+    super.dispose();
+  }
+
+  void _onStorageChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _checkBiometric() async {
     try {
       final available = await _auth.canCheckBiometrics;
-      final enrolled = await _auth.isDeviceSupported();
+      final supported = await _auth.isDeviceSupported();
       if (mounted) {
-        setState(() => _biometricAvailable = available && enrolled);
+        setState(() => _biometricAvailable = available || supported);
       }
     } catch (_) {}
   }
 
   Future<void> _toggleBiometric(bool v) async {
-    if (v) {
-      try {
-        final ok = await _auth.authenticate(
-          localizedReason: 'Confirm biometric to enable lock',
-          options: const AuthenticationOptions(biometricOnly: true),
-        );
-        if (!ok) {
-          return;
-        }
-      } catch (_) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Biometric authentication not available'),
-          ),
-        );
+    try {
+      final ok = await _auth.authenticate(
+        localizedReason: v
+            ? 'Confirm device lock to enable app lock'
+            : 'Authenticate to disable app lock',
+        options: const AuthenticationOptions(
+          biometricOnly: false,
+          stickyAuth: true,
+        ),
+      );
+      if (!ok) {
         return;
       }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Device authentication not available'),
+        ),
+      );
+      return;
     }
     await widget.storage.setBiometric(v);
     if (!mounted) return;
@@ -130,6 +150,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (ok != true) return;
+    IpoApiService.instance.clearAllTokens();
     await widget.storage.clearAll();
     if (!mounted) return;
     setState(() {});
@@ -273,7 +294,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SettingsRow(
                 icon: Icons.info_outline_rounded,
                 title: 'Version',
-                subtitle: '1.0.0',
+                subtitle: _appVersion,
                 iconColor: context.appInkMuted,
               ),
               const FlatDivider(indent: 64),

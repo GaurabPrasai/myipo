@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:uuid/uuid.dart';
 import '../models/account.dart';
 import '../models/capital.dart';
@@ -20,6 +21,7 @@ class AccountFormSheet extends StatefulWidget {
 
 class _AccountFormSheetState extends State<AccountFormSheet> {
   final _formKey = GlobalKey<FormState>();
+  final _auth = LocalAuthentication();
   late final TextEditingController _name;
   late final TextEditingController _boid;
   late final TextEditingController _crn;
@@ -151,6 +153,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     );
 
     try {
+      final previous = widget.account;
       final verified = await IpoApiService.instance.verifyAccount(draft);
       final account = draft.copyWith(
         demat: verified.demat,
@@ -163,7 +166,14 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
         dematExpired: verified.dematExpired,
       );
       await widget.storage.saveAccount(account);
+      if (previous != null &&
+          (previous.dpClientId != account.dpClientId ||
+              previous.username != account.username)) {
+        IpoApiService.instance.invalidateToken(previous);
+      }
       if (mounted) Navigator.pop(context, account);
+    } on SecureStorageException catch (e) {
+      if (mounted) setState(() => _error = e.message);
     } on WafChallengeException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } on IpoApiException catch (e) {
@@ -181,6 +191,44 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       }
     }
     if (_error != null) HapticFeedback.mediumImpact();
+  }
+
+  Future<bool> _authorizeSecretReveal(String label) async {
+    if (!widget.storage.biometricEnabled) return true;
+    try {
+      return await _auth.authenticate(
+        localizedReason: 'Authenticate to reveal $label',
+        options: const AuthenticationOptions(
+          biometricOnly: false,
+          stickyAuth: true,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Device authentication not available'),
+          ),
+        );
+      }
+      return false;
+    }
+  }
+
+  Future<void> _togglePasswordVisibility() async {
+    if (!_showPassword) {
+      final ok = await _authorizeSecretReveal('MeroShare password');
+      if (!ok || !mounted) return;
+    }
+    setState(() => _showPassword = !_showPassword);
+  }
+
+  Future<void> _togglePinVisibility() async {
+    if (!_showPin) {
+      final ok = await _authorizeSecretReveal('MeroShare PIN');
+      if (!ok || !mounted) return;
+    }
+    setState(() => _showPin = !_showPin);
   }
 
   @override
@@ -369,8 +417,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                             size: 18,
                             color: context.appInkMuted,
                           ),
-                          onPressed: () =>
-                              setState(() => _showPassword = !_showPassword),
+                          onPressed: _togglePasswordVisibility,
                         ),
                       ),
                       validator: (v) {
@@ -495,7 +542,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                             size: 18,
                             color: context.appInkMuted,
                           ),
-                          onPressed: () => setState(() => _showPin = !_showPin),
+                          onPressed: _togglePinVisibility,
                         ),
                       ),
                       validator: (v) {

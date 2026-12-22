@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/account.dart';
+import '../services/ipo_api_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/account_form_sheet.dart';
@@ -17,6 +18,8 @@ class AccountsScreen extends StatefulWidget {
 class _AccountsScreenState extends State<AccountsScreen>
     with AutomaticKeepAliveClientMixin {
   List<Account> _accounts = [];
+  late int _lastAccountsRevision;
+  late int _lastResetEpoch;
 
   @override
   bool get wantKeepAlive => true;
@@ -24,6 +27,28 @@ class _AccountsScreenState extends State<AccountsScreen>
   @override
   void initState() {
     super.initState();
+    _lastAccountsRevision = widget.storage.accountsRevision;
+    _lastResetEpoch = widget.storage.dataResetEpoch;
+    widget.storage.addListener(_onStorageChanged);
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    widget.storage.removeListener(_onStorageChanged);
+    super.dispose();
+  }
+
+  void _onStorageChanged() {
+    if (!mounted) return;
+    final accountsRev = widget.storage.accountsRevision;
+    final resetEpoch = widget.storage.dataResetEpoch;
+    if (accountsRev == _lastAccountsRevision &&
+        resetEpoch == _lastResetEpoch) {
+      return;
+    }
+    _lastAccountsRevision = accountsRev;
+    _lastResetEpoch = resetEpoch;
     _reload();
   }
 
@@ -58,6 +83,7 @@ class _AccountsScreenState extends State<AccountsScreen>
   }
 
   Future<void> _delete(Account account) async {
+    IpoApiService.instance.invalidateToken(account);
     await widget.storage.deleteAccount(account.id);
     _reload();
     if (!mounted) return;
@@ -70,8 +96,13 @@ class _AccountsScreenState extends State<AccountsScreen>
           label: 'Undo',
           textColor: Colors.white,
           onPressed: () async {
-            await widget.storage.saveAccount(account);
-            _reload();
+            try {
+              await widget.storage.saveAccount(account);
+              _reload();
+            } on SecureStorageException catch (e) {
+              if (!mounted) return;
+              messenger.showSnackBar(SnackBar(content: Text(e.message)));
+            }
           },
         ),
       ),
