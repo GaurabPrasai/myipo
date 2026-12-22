@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
+import 'models/ipo.dart';
 import 'services/storage_service.dart';
 import 'services/notification_service.dart';
-import 'services/ipo_api_service.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/accounts_screen.dart';
 import 'screens/bulk_apply_screen.dart';
@@ -24,17 +23,7 @@ void main() async {
   final storage = await StorageService.getInstance();
   await NotificationService.instance.initialize();
 
-  // NEW: Initialize the IPO API service with authentication
-  try {
-    await dotenv.load(fileName: ".env");
-    await IpoApiService.initialize();
-    // final webService = WebService();
-    // await webService.initializeHeadlessWebView();
-
-    print('IPO API Service initialized successfully');
-  } catch (e) {
-    print('IPO API Service initialization failed: $e');
-  }
+  // Never block launch on network calls; MeroShare auth happens lazily.
 
   // Detect system theme if user hasn't set a preference
   bool isDarkMode = storage.isDarkMode;
@@ -197,55 +186,82 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (_unlocked) return MainShell(storage: widget.storage);
+    final hasError = _error != null;
     return Scaffold(
       backgroundColor: context.appBg,
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(
-                  color: context.appSurfaceAlt,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.fingerprint_rounded,
-                  size: 38,
-                  color: context.appAccent,
-                ),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(28),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 340),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 76,
+                    height: 76,
+                    decoration: BoxDecoration(
+                      color: context.appAccentLight,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: context.appAccent.withValues(alpha: 0.16),
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.fingerprint_rounded,
+                      size: 38,
+                      color: context.appAccent,
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  Text(
+                    'App locked',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: context.appInk,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _error ?? 'Confirm your device lock to continue',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.4,
+                      fontWeight: hasError ? FontWeight.w600 : FontWeight.w400,
+                      color: hasError ? context.appError : context.appInkMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _authenticating ? null : _unlock,
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      icon: _authenticating
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.lock_open_rounded, size: 18),
+                      label: Text(_authenticating ? 'Unlocking...' : 'Unlock'),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 18),
-              Text(
-                'App locked',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: context.appInk,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _error ?? 'Confirm your device lock to continue',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: context.appInkMuted),
-              ),
-              const SizedBox(height: 22),
-              ElevatedButton.icon(
-                onPressed: _authenticating ? null : _unlock,
-                icon: _authenticating
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.lock_open_rounded, size: 18),
-                label: Text(_authenticating ? 'Unlocking...' : 'Unlock'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -262,14 +278,33 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
+  final ValueNotifier<Ipo?> _applyIpoRequest = ValueNotifier<Ipo?>(null);
 
   late final List<Widget> _screens = [
-    DashboardScreen(storage: widget.storage, onNavigate: _setIndex),
-    BulkApplyScreen(storage: widget.storage),
+    DashboardScreen(
+      storage: widget.storage,
+      onNavigate: _setIndex,
+      onOpenIpo: _openIpoForApply,
+    ),
+    BulkApplyScreen(
+      storage: widget.storage,
+      prefillIpo: _applyIpoRequest,
+    ),
     BulkResultScreen(storage: widget.storage),
     AccountsScreen(storage: widget.storage),
     SettingsScreen(storage: widget.storage),
   ];
+
+  void _openIpoForApply(Ipo ipo) {
+    _applyIpoRequest.value = ipo;
+    _setIndex(1);
+  }
+
+  @override
+  void dispose() {
+    _applyIpoRequest.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -304,55 +339,110 @@ class _BottomNav extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: context.appSurface,
-        border: Border(top: BorderSide(color: context.appBorder, width: 0.5)),
+        border: Border(
+          top: BorderSide(color: context.appBorder, width: 0.7),
+        ),
+        boxShadow: context.isDark
+            ? null
+            : const [
+                BoxShadow(
+                  color: Color(0x0A1A1917),
+                  blurRadius: 18,
+                  offset: Offset(0, -6),
+                ),
+              ],
       ),
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 56,
-          child: Row(
-            children: _items.asMap().entries.map((e) {
-              final active = current == e.key;
-              final (inactiveIcon, activeIcon, label) = e.value;
-              return Expanded(
-                child: GestureDetector(
-                  onTap: () => onTap(e.key),
-                  behavior: HitTestBehavior.opaque,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 180),
-                        transitionBuilder: (child, anim) =>
-                            ScaleTransition(scale: anim, child: child),
-                        child: Icon(
-                          active ? activeIcon : inactiveIcon,
-                          key: ValueKey(active),
-                          size: 21,
-                          color: active
-                              ? context.appAccent
-                              : context.appInkLight,
+          height: 64,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              children: _items.asMap().entries.map((e) {
+                final index = e.key;
+                final active = current == index;
+                final (inactiveIcon, activeIcon, label) = e.value;
+                return Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: active,
+                    label: label,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: () => onTap(index),
+                          borderRadius: BorderRadius.circular(16),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? context.appAccentLight
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: active
+                                    ? context.appAccent.withValues(alpha: 0.14)
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 180),
+                                  switchInCurve: Curves.easeOut,
+                                  switchOutCurve: Curves.easeIn,
+                                  transitionBuilder: (child, anim) =>
+                                      ScaleTransition(
+                                        scale: anim,
+                                        child: FadeTransition(
+                                          opacity: anim,
+                                          child: child,
+                                        ),
+                                      ),
+                                  child: Icon(
+                                    active ? activeIcon : inactiveIcon,
+                                    key: ValueKey('$index-$active'),
+                                    size: 21,
+                                    color: active
+                                        ? context.appAccent
+                                        : context.appInkMuted,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                AnimatedDefaultTextStyle(
+                                  duration: const Duration(milliseconds: 180),
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    height: 1.1,
+                                    fontWeight: active
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: active
+                                        ? context.appAccent
+                                        : context.appInkMuted,
+                                  ),
+                                  child: Text(
+                                    label,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.fade,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      AnimatedDefaultTextStyle(
-                        duration: const Duration(milliseconds: 180),
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: active
-                              ? FontWeight.w700
-                              : FontWeight.w400,
-                          color: active
-                              ? context.appAccent
-                              : context.appInkLight,
-                        ),
-                        child: Text(label),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              );
-            }).toList(),
+                );
+              }).toList(),
+            ),
           ),
         ),
       ),

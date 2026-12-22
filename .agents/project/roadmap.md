@@ -7,24 +7,24 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
 ## Sprint 1 — Critical Bug Fixes & Security Hardening (Do First)
 *Goal: Make multi-account usage actually work safely and eliminate plaintext secrets / known UI bugs.*
 
-- [ ] **Multi-account auth & remove `.env` asset leak**
+- [x] **Multi-account auth & remove `.env` asset leak**
   - Update `lib/models/account.dart` and `lib/widgets/account_form_sheet.dart` to store per-account `dpClientId`, `username`, and `password`.
   - Replace hardcoded 20-bank dropdown with searchable DP picker backed by `GET /meroShare/capital/` (falling back to `lib/capitals.dart` offline) and resolve linked C-ASBA bank dynamically via `GET /meroShare/bank/` after login.
   - Refactor `lib/services/ipo_api_service.dart` `_setToken()` to authenticate using the passed `Account` instead of hardcoded `'clientId': "146"` and `.env` `USERNAME`/`PASSWORD`.
   - Remove `.env` from `pubspec.yaml` `assets:`.
-- [ ] **Fix 19-digit `demat` payload bug**
+- [x] **Fix 19-digit `demat` payload bug**
   - Fetch valid 16-digit `demat` and 8-digit `boid` from `GET /meroShare/ownDetail/` during account verification/save and validate both formats explicitly instead of building `'130${account.boid}'`.
-- [ ] **Encrypt credentials at rest**
+- [x] **Encrypt credentials at rest**
   - Add `flutter_secure_storage` (Android Keystore AES-GCM) for `password`, `crn`, and `pin` keyed by `account.id`.
   - Keep only non-secret display metadata (label, DP name, masked BOID, active flag) in `SharedPreferences` / encrypted local DB.
   - Provide clean migration for any existing plaintext `nepse_accounts` entries.
-- [ ] **Fix existing UI & calculation bugs**
+- [x] **Fix existing UI & calculation bugs**
   - `lib/screens/dashboard_screen.dart`: tapping an Open IPO card navigates to `BulkApplyScreen` with that IPO pre-selected (currently opens `PortfolioScreen`).
   - `lib/screens/dashboard_screen.dart`: fix `_RevenueCard` ROI to divide realized profit by *sold-trade* cost basis instead of unsold invested cost (handle divide-by-zero).
   - `lib/screens/bulk_apply_screen.dart`: wire a real "Retry Failed" button / per-account retry action matching the summary hint.
-- [ ] **Trim unused heavy dependencies**
+- [x] **Trim unused heavy dependencies**
   - Audit and remove unused `dio`, `dio_cookie_manager`, `cookie_jar`, and `google_mlkit_text_recognition` from `pubspec.yaml`.
-- [ ] **Verification:** `flutter pub get`, `flutter analyze`, unit tests for `Account` serialization, BOID/DEMAT validation, and ROI math.
+- [x] **Verification:** `flutter pub get`, `flutter analyze`, unit tests for `Account` serialization, BOID/DEMAT validation, and ROI math.
 
 ---
 

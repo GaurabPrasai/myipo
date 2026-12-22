@@ -1,52 +1,29 @@
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'dart:convert';
-import 'dart:async';
+import 'package:http/http.dart' as http;
 
+/// Fetches the public CDSC IPO-result company list used to populate the
+/// results feed. Replaces the old headless WebView scraper with a lightweight
+/// HTTP request to the documented public endpoint.
 class HeadlessScraper {
   static HeadlessScraper? _instance;
   static HeadlessScraper get instance => _instance ??= HeadlessScraper._();
   HeadlessScraper._();
 
+  static const _uploadedListUrl =
+      'https://iporesult.cdsc.com.np/result/companyShares/fileUploaded';
+
   Future<dynamic> scrapeResultsHeadless() async {
-    final completer = Completer<dynamic>();
-    bool completed = false;
-
-    final headlessWebView = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(
-        url: WebUri(
-          "https://iporesult.cdsc.com.np/result/companyShares/fileUploaded",
-        ),
-      ),
-      onLoadStop: (controller, url) {
-        if (!completed) {
-          controller
-              .evaluateJavascript(source: "document.documentElement.innerText")
-              .then((result) {
-                completed = true;
-                try {
-                  completer.complete(jsonDecode(result ?? '{}'));
-                } catch (e) {
-                  completer.completeError(e);
-                }
-              });
-        }
-      },
-      onReceivedError: (controller, request, error) {
-        if (!completed) {
-          completed = true;
-          completer.completeError("Load error: ${error.description}");
-        }
-      },
-    );
-
-    await headlessWebView.run();
-
-    final result = await completer.future.timeout(
-      Duration(seconds: 15),
-      onTimeout: () => null,
-    );
-
-    await headlessWebView.dispose();
-    return result;
+    try {
+      final response = await http.get(
+        Uri.parse(_uploadedListUrl),
+        headers: const {'Accept': 'application/json'},
+      ).timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) return null;
+      final body = response.body.trim();
+      if (body.isEmpty || body.startsWith('<')) return null;
+      return jsonDecode(body);
+    } catch (_) {
+      return null;
+    }
   }
 }

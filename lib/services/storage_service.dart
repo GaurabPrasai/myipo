@@ -1,121 +1,351 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account.dart';
+import '../models/apply_journal.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
 
 class StorageService {
   // Keys
-  static const _accountsKey        = 'nepse_accounts';
-  static const _notifEnabledKey    = 'notif_enabled';
-  static const _seenIpoIdsKey      = 'seen_ipo_ids';
-  static const _cachedOpenIposKey  = 'cached_open_ipos';
-  static const _cachedResultIposKey= 'cached_result_ipos';
-  static const _lastFetchKey       = 'last_fetch_ts';
-  static const _darkModeKey        = 'dark_mode';
+  static const _accountsKey = 'nepse_accounts';
+  static const _notifEnabledKey = 'notif_enabled';
+  static const _seenIpoIdsKey = 'seen_ipo_ids';
+  static const _cachedOpenIposKey = 'cached_open_ipos';
+  static const _cachedResultIposKey = 'cached_result_ipos';
+  static const _cachedCapitalsKey = 'cached_capitals';
+  static const _lastFetchKey = 'last_fetch_ts';
+  static const _darkModeKey = 'dark_mode';
   static const _darkModePreferenceSetKey = 'dark_mode_preference_set';
-  static const _biometricKey       = 'biometric_enabled';
-  static const _tradesKey          = 'portfolio_trades';
-  static const _paymentMethodKey   = 'preferred_payment';
+  static const _biometricKey = 'biometric_enabled';
+  static const _tradesKey = 'portfolio_trades';
+  static const _paymentMethodKey = 'preferred_payment';
+
+  static const _secretKeyPrefix = 'myipo_account_secret_';
+  static const _applyJournalKey = 'myipo_apply_journal';
 
   static StorageService? _instance;
   late SharedPreferences _prefs;
+  late FlutterSecureStorage _secure;
+  List<Account> _accounts = [];
+
   StorageService._();
 
   static Future<StorageService> getInstance() async {
     if (_instance == null) {
       _instance = StorageService._();
       _instance!._prefs = await SharedPreferences.getInstance();
+      _instance!._secure = const FlutterSecureStorage();
+      await _instance!._loadAccounts();
     }
     return _instance!;
   }
 
-  // ── Accounts ───────────────────────────────────────────────────────────────
-  List<Account> getAccounts() {
+  static String _secretKey(String accountId) => '$_secretKeyPrefix$accountId';
+
+  // ── Account persistence ───────────────────────────────────────────────────
+
+  /// Loads accounts from SharedPreferences, merging secrets from secure
+  /// storage. Migrates any legacy plaintext rows (including the old
+  /// `merosharePIN` / `meorshareUsername` schema) into encrypted storage.
+  Future<void> _loadAccounts() async {
     final raw = _prefs.getStringList(_accountsKey) ?? [];
-    return raw.map((s) => Account.fromJson(jsonDecode(s))).toList();
+    final loaded = <Account>[];
+    var needsRewrite = false;
+    var migrationFailed = false;
+
+    for (final entry in raw) {
+      try {
+        final decoded = jsonDecode(entry);
+        if (decoded is! Map<String, dynamic>) {
+          needsRewrite = true;
+          continue;
+        }
+        final id = (decoded['id'] ?? '').toString();
+        if (id.isEmpty) {
+          needsRewrite = true;
+          continue;
+        }
+
+        Map<String, dynamic> secrets = {};
+        String? secureRaw;
+        try {
+          secureRaw = await _secure.read(key: _secretKey(id));
+          if (secureRaw != null && secureRaw.isNotEmpty) {
+            final decodedSecret = jsonDecode(secureRaw);
+            if (decodedSecret is Map<String, dynamic>) {
+              secrets = decodedSecret;
+            }
+          }
+        } catch (_) {
+          // Secure storage unavailable — continue with metadata only.
+        }
+
+        final account = Account.fromJson(decoded, secure: secrets);
+        loaded.add(account);
+
+        final hasPlaintextSecrets = decoded.containsKey('pin') ||
+            decoded.containsKey('crn') ||
+            decoded.containsKey('password') ||
+            decoded.containsKey('merosharePIN') ||
+            decoded.containsKey('meroSharePIN') ||
+            decoded.containsKey('meorshareUsername') ||
+            decoded.containsKey('meroshareUsername');
+
+        final hasAnySecret = account.password.isNotEmpty ||
+            account.crn.isNotEmpty ||
+            account.pin.isNotEmpty;
+
+        if (hasPlaintextSecrets || (secureRaw == null && hasAnySecret)) {
+          final stored = await _writeSecret(account);
+          if (stored) {
+            needsRewrite = true;
+          } else {
+            // Never strip plaintext secrets unless the encrypted copy saved.
+            migrationFailed = true;
+          }
+        }
+      } catch (_) {
+        needsRewrite = true;
+      }
+    }
+
+    _accounts = loaded;
+    if (needsRewrite && !migrationFailed) {
+      await _persistAccounts();
+    }
   }
+
+  Future<bool> _writeSecret(Account account) async {
+    try {
+      await _secure.write(
+        key: _secretKey(account.id),
+        value: jsonEncode(account.toSecureJson()),
+      );
+      return true;
+    } catch (_) {
+      // Secure storage unavailable — caller must avoid stripping secrets.
+      return false;
+    }
+  }
+
+  Future<void> _deleteSecret(String accountId) async {
+    try {
+      await _secure.delete(key: _secretKey(accountId));
+    } catch (_) {}
+  }
+
+  /// Writes only non-secret metadata to SharedPreferences.
+  Future<void> _persistAccounts() async {
+    await _prefs.setStringList(
+      _accountsKey,
+      _accounts.map((a) => jsonEncode(a.toMetadataJson())).toList(),
+    );
+  }
+
+  List<Account> getAccounts() => List<Account>.unmodifiable(_accounts);
+
+  Account? getAccount(String id) {
+    for (final a in _accounts) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+
   Future<void> saveAccount(Account a) async {
-    final list = getAccounts();
-    final idx = list.indexWhere((x) => x.id == a.id);
-    idx >= 0 ? list[idx] = a : list.add(a);
-    await _persistAccounts(list);
+    await _writeSecret(a);
+    final idx = _accounts.indexWhere((x) => x.id == a.id);
+    if (idx >= 0) {
+      _accounts[idx] = a;
+    } else {
+      _accounts.add(a);
+    }
+    await _persistAccounts();
   }
+
   Future<void> deleteAccount(String id) async {
-    final list = getAccounts()..removeWhere((a) => a.id == id);
-    await _persistAccounts(list);
+    _accounts.removeWhere((a) => a.id == id);
+    await _deleteSecret(id);
+    await _persistAccounts();
   }
-  Future<void> reorderAccounts(List<Account> ordered) => _persistAccounts(ordered);
-  Future<void> _persistAccounts(List<Account> list) async =>
-      _prefs.setStringList(_accountsKey, list.map((a) => jsonEncode(a.toJson())).toList());
+
+  Future<void> reorderAccounts(List<Account> ordered) async {
+    _accounts = List<Account>.of(ordered);
+    await _persistAccounts();
+  }
 
   // ── Settings ───────────────────────────────────────────────────────────────
-  bool get isDarkMode         => _prefs.getBool(_darkModeKey)    ?? false;
-  bool hasDarkModePreference() => _prefs.getBool(_darkModePreferenceSetKey) ?? false;
-  
+  bool get isDarkMode => _prefs.getBool(_darkModeKey) ?? false;
+  bool hasDarkModePreference() =>
+      _prefs.getBool(_darkModePreferenceSetKey) ?? false;
+
   Future<void> setDarkMode(bool v) async {
     await _prefs.setBool(_darkModeKey, v);
     await _prefs.setBool(_darkModePreferenceSetKey, true);
   }
 
-  bool get biometricEnabled   => _prefs.getBool(_biometricKey)   ?? false;
+  bool get biometricEnabled => _prefs.getBool(_biometricKey) ?? false;
   Future<void> setBiometric(bool v) => _prefs.setBool(_biometricKey, v);
 
   bool get notificationsEnabled => _prefs.getBool(_notifEnabledKey) ?? false;
-  Future<void> setNotificationsEnabled(bool v) => _prefs.setBool(_notifEnabledKey, v);
+  Future<void> setNotificationsEnabled(bool v) =>
+      _prefs.setBool(_notifEnabledKey, v);
 
   String get preferredPayment => _prefs.getString(_paymentMethodKey) ?? '';
-  Future<void> setPreferredPayment(String v) => _prefs.setString(_paymentMethodKey, v);
+  Future<void> setPreferredPayment(String v) =>
+      _prefs.setString(_paymentMethodKey, v);
 
   // ── Notification seen-IDs ──────────────────────────────────────────────────
-  Set<String> get seenIpoIds => (_prefs.getStringList(_seenIpoIdsKey) ?? []).toSet();
+  Set<String> get seenIpoIds =>
+      (_prefs.getStringList(_seenIpoIdsKey) ?? []).toSet();
   Future<void> markIpoSeen(String id) async {
     final ids = seenIpoIds..add(id);
     await _prefs.setStringList(_seenIpoIdsKey, ids.toList());
   }
+
   Future<void> clearSeenIpos() => _prefs.remove(_seenIpoIdsKey);
 
   // ── IPO Cache ──────────────────────────────────────────────────────────────
-  List<Ipo>? getCachedOpenIpos() => _readIpoList(_cachedOpenIposKey);
+
+  /// Cached open issues, pruned to only those still open as of now.
+  ///
+  /// Stale entries (e.g. an old cached IPO left over from an earlier build)
+  /// are removed from disk immediately so they can never resurface later.
+  List<Ipo>? getCachedOpenIpos() {
+    final raw = _readIpoList(_cachedOpenIposKey);
+    if (raw == null) return null;
+    final valid = Ipo.filterOpenAt(raw, DateTime.now());
+    if (valid.length != raw.length) {
+      unawaited(_writeIpoList(_cachedOpenIposKey, valid));
+    }
+    return valid;
+  }
+
   Future<void> cacheOpenIpos(List<Ipo> ipos) async {
-    await _writeIpoList(_cachedOpenIposKey, ipos);
+    final openOnly = Ipo.filterOpenAt(ipos, DateTime.now());
+    await _writeIpoList(_cachedOpenIposKey, openOnly);
     await _prefs.setInt(_lastFetchKey, DateTime.now().millisecondsSinceEpoch);
   }
+
   List<Ipo>? getCachedResultIpos() => _readIpoList(_cachedResultIposKey);
-  Future<void> cacheResultIpos(List<Ipo> ipos) => _writeIpoList(_cachedResultIposKey, ipos);
+  Future<void> cacheResultIpos(List<Ipo> ipos) =>
+      _writeIpoList(_cachedResultIposKey, ipos);
 
   List<Ipo>? _readIpoList(String key) {
     final raw = _prefs.getStringList(key);
     if (raw == null) return null;
-    try { return raw.map((s) => Ipo.fromJson(jsonDecode(s))).toList(); }
-    catch (_) { return null; }
+    try {
+      return raw.map((s) => Ipo.fromJson(jsonDecode(s))).toList();
+    } catch (_) {
+      return null;
+    }
   }
+
   Future<void> _writeIpoList(String key, List<Ipo> ipos) =>
       _prefs.setStringList(key, ipos.map((i) => jsonEncode(i.toJson())).toList());
 
   bool get cacheIsStale {
     final ts = _prefs.getInt(_lastFetchKey);
     if (ts == null) return true;
-    return DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ts)).inMinutes > 10;
+    return DateTime.now()
+            .difference(DateTime.fromMillisecondsSinceEpoch(ts))
+            .inMinutes >
+        10;
+  }
+
+  // ── Capital (DP) cache ────────────────────────────────────────────────────
+  List<Map<String, dynamic>>? getCachedCapitals() {
+    final raw = _prefs.getString(_cachedCapitalsKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final list = jsonDecode(raw);
+      if (list is! List) return null;
+      return list
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> cacheCapitals(List<Map<String, dynamic>> capitals) async {
+    await _prefs.setString(_cachedCapitalsKey, jsonEncode(capitals));
   }
 
   // ── Portfolio trades ───────────────────────────────────────────────────────
   List<AllotedTrade> getTrades() {
     final raw = _prefs.getStringList(_tradesKey) ?? [];
-    try { return raw.map((s) => AllotedTrade.fromJson(jsonDecode(s))).toList(); }
-    catch (_) { return []; }
+    try {
+      return raw.map((s) => AllotedTrade.fromJson(jsonDecode(s))).toList();
+    } catch (_) {
+      return [];
+    }
   }
+
   Future<void> saveTrade(AllotedTrade t) async {
     final list = getTrades();
     final idx = list.indexWhere((x) => x.id == t.id);
-    idx >= 0 ? list[idx] = t : list.insert(0, t);
-    await _prefs.setStringList(_tradesKey, list.map((x) => jsonEncode(x.toJson())).toList());
+    if (idx >= 0) {
+      list[idx] = t;
+    } else {
+      list.insert(0, t);
+    }
+    await _prefs.setStringList(
+      _tradesKey,
+      list.map((x) => jsonEncode(x.toJson())).toList(),
+    );
   }
+
   Future<void> deleteTrade(String id) async {
     final list = getTrades()..removeWhere((t) => t.id == id);
-    await _prefs.setStringList(_tradesKey, list.map((x) => jsonEncode(x.toJson())).toList());
+    await _prefs.setStringList(
+      _tradesKey,
+      list.map((x) => jsonEncode(x.toJson())).toList(),
+    );
+  }
+
+  // ── Apply journal (encrypted local checkpoint) ─────────────────────────────
+
+  /// Loads the encrypted bulk-apply journal, or null if none/invalid.
+  Future<ApplyJournal?> getApplyJournal() async {
+    try {
+      final raw = await _secure.read(key: _applyJournalKey);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      return ApplyJournal.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> saveApplyJournal(ApplyJournal journal) async {
+    try {
+      await _secure.write(
+        key: _applyJournalKey,
+        value: jsonEncode(journal.toJson()),
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> clearApplyJournal() async {
+    try {
+      await _secure.delete(key: _applyJournalKey);
+    } catch (_) {}
   }
 
   // ── Clear ──────────────────────────────────────────────────────────────────
-  Future<void> clearAll() => _prefs.clear();
+  Future<void> clearAll() async {
+    for (final a in _accounts) {
+      await _deleteSecret(a.id);
+    }
+    await clearApplyJournal();
+    _accounts = [];
+    await _prefs.clear();
+  }
 }
