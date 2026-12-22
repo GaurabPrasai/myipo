@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Block all cleartext HTTP traffic in every build; trust system CAs only. -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Trust user-installed CAs only in debug builds for local inspection. -->
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+
+    <!--
+        Optional SPKI certificate pinning for CDSC endpoints
+        (webbackend.cdsc.com.np, iporesult.cdsc.com.np):
+        Add a <domain-config> with verified leaf + backup intermediate pins and
+        an explicit <pin-set expiration="YYYY-MM-DD"> only right before Play Store
+        launch, after confirming live CDSC certificate chains and a rotation plan.
+    -->
+</network-security-config>

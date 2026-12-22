@@ -40,6 +40,12 @@ app.*.symbols
 
 # Obfuscation related
 app.*.map.json
+/build/symbols/
+
+# Release signing secrets (never commit)
+android/key.properties
+**/*.jks
+**/*.keystore
 
 # Android Studio will place build artifacts here
 /android/build/

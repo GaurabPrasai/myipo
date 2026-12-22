@@ -19,6 +19,7 @@ This document captures what already exists in `myipo`, the concrete bugs/debt fo
   - `lib/utils/portfolio_math.dart` (realized ROI over sold-trade cost basis).
 - **Sprint 1 security/UI fixes landed:** per-account credentials, `.env` removed from assets, encrypted secret storage with migration, verified 16-digit DEMAT / 8-digit BOID via `/meroShare/ownDetail/`, searchable DP picker backed by `/meroShare/capital/`, Dashboard → Apply IPO preselection, corrected ROI math, working Retry Failed actions, and removal of unused heavy dependencies (`dio`, `dio_cookie_manager`, `cookie_jar`, `google_mlkit_text_recognition`, `flutter_inappwebview`, `flutter_dotenv`).
 - **Sprint 2 bulk apply & two-tier results landed:** configurable per-IPO/per-account `appliedKitta`, sequential `2.5s–3.5s` jittered `ApplyQueue` with pause/cancel/resume encrypted `ApplyJournal`, pre-flight `customerType` eligibility checks, Tier 1 MeroShare `active/search/` → `report/detail/{formId}` (with cached `applicantFormId`, light pacing, and 1-tap *Add allotted to Portfolio*), Tier 2 BOID-only `iporesult.cdsc.com.np` manual CAPTCHA sheet, removed redundant `headless_scraper.dart`, fixed `decodeCaptchaImage` recursion, reactive `StorageService` cross-tab sync, consistent `AppLockGate` 30s grace timeout + secret-reveal re-auth, and mocked Sprint 2 unit tests.
+- **Phase B Android release hardening landed:** final `applicationId`/`namespace` `com.gp.myipo`, unified `myipo` label, `android:allowBackup="false"`, `POST_NOTIFICATIONS` + `RECEIVE_BOOT_COMPLETED`, `network_security_config.xml` (`cleartextTrafficPermitted="false"`), R8 minification & resource shrinking with plugin keep rules (`proguard-rules.pro`), `android/key.properties.example` + conditional signing config (debug fallback with warning until upload keystore exists), and gitignored `build/symbols/` + keystore files.
 
 ---
 
@@ -26,8 +27,8 @@ This document captures what already exists in `myipo`, the concrete bugs/debt fo
 
 | Area | File | Issue | Target Fix |
 |---|---|---|---|
-| **Foreground-only alerts & manifest gaps** | `lib/screens/dashboard_screen.dart`, `android/app/src/main/AndroidManifest.xml` | Notifications only fire when user opens/refreshes dashboard; missing `POST_NOTIFICATIONS` and `RECEIVE_BOOT_COMPLETED`. | Wire Cloudflare Cron -> FCM HTTP v1 topic pushes + add manifest permissions. |
-| **Placeholder Android release config** | `android/app/build.gradle.kts`, `AndroidManifest.xml` | Uses `applicationId = "com.example.myipo"`, debug release signing, no `allowBackup="false"`, no `network_security_config.xml`. | Configure final `applicationId`, release signing, `allowBackup="false"`, cleartext block, optional CDSC SPKI pins, and obfuscated builds. |
+| **Foreground-only alerts (FCM)** | `lib/screens/dashboard_screen.dart` | Notifications only fire when user opens/refreshes dashboard (manifest permissions are now declared). | Wire Cloudflare Cron -> FCM HTTP v1 topic pushes (Sprint 3). |
+| **Pre-publish Play Store assets & signing** | `android/key.properties`, `android/app/src/main/res/` | Upload keystore (`key.properties`) not yet generated locally; launcher icon & splash still use default Flutter placeholders. | Generate upload keystore offline and replace `ic_launcher.png` + `launch_background.xml` before Play Store upload. |
 
 ---
 

@@ -1,5 +1,5 @@
 name: myipo
-description: "A new Flutter project."
+description: "Clean-room, local-first Nepal IPO/FPO/Right Share manager with an encrypted multi-account MeroShare vault, bulk apply, and allotment checking."
 publish_to: 'none'
 version: 0.1.0+1
 

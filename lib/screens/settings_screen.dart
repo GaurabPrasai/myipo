@@ -8,6 +8,7 @@ import '../services/notification_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/shared_widgets.dart';
 
+// Tracks pubspec.yaml `version`; override at build time with --dart-define=APP_VERSION=...
 const String _appVersion = String.fromEnvironment(
   'APP_VERSION',
   defaultValue: '0.1.0',

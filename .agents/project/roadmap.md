@@ -75,10 +75,12 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
   - Passphrase-encrypted local backup/restore (`PBKDF2`/`Argon2id` + `AES-256-GCM` JSON export) + CSV family BOID import/export.
 - [ ] **Home-screen widget (`home_widget`)**
   - Compact `Open Now & Upcoming IPOs` Android widget powered by cached `/v1/issues` (zero credentials needed).
-- [ ] **Android release hardening**
-  - Replace `com.example.myipo` `applicationId` in `android/app/build.gradle.kts` and configure real release signing.
-  - Set `android:allowBackup="false"` and add `res/xml/network_security_config.xml` (`cleartextTrafficPermitted="false"`, optional CDSC SPKI pins with rotation dates).
-  - Harden `AppLockGate` with a configurable background grace timeout (e.g., 30s) and re-auth before revealing passwords/PINs or exporting backups.
-  - Build and test release artifact with `--obfuscate --split-debug-info=build/symbols`.
+- [x] **Android release hardening**
+  - Replaced `com.example.myipo` with `com.gp.myipo` in `android/app/build.gradle.kts` and `MainActivity.kt`; added `android/key.properties.example` + conditional `key.properties` release signing (debug-key fallback with Gradle warning until upload keystore is created).
+  - Set `android:allowBackup="false"`, added `POST_NOTIFICATIONS` & `RECEIVE_BOOT_COMPLETED`, and added `res/xml/network_security_config.xml` (`cleartextTrafficPermitted="false"`, debug-only user CA override, documented optional CDSC pin note).
+  - Enabled R8 minification & resource shrinking with plugin keep rules in `android/app/proguard-rules.pro`.
+  - Hardened `AppLockGate` with a 30s background grace timeout and re-auth before revealing passwords/PINs (Phase A).
+  - Verified obfuscated release APK & AAB builds with `--obfuscate --split-debug-info=build/symbols` (gitignored).
+  - *Pre-publish TODO:* Generate real upload keystore (`android/key.properties` + `upload-keystore.jks`) and replace default Flutter launcher icons & splash screen with final `myipo` artwork before Play Store upload.
 - [ ] **Future v2 candidates (keep out of MVP)**
   - Watchlist + custom price alerts (Worker Cron -> FCM), lightweight OHLCV charts (TradingView Lightweight Charts), dividend history & promoter lock-in tracker, optional Google Play Billing strictly for server-costly features.

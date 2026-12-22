@@ -1,4 +1,4 @@
-package com.example.myipo
+package com.gp.myipo
 
 import io.flutter.embedding.android.FlutterFragmentActivity
 
