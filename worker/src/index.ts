@@ -61,6 +61,8 @@ export async function runSync(
   env: Env,
   now: Date = new Date(),
 ): Promise<{
+  primaryCount: number;
+  cdscCount: number;
   issuesCount: number;
   calendarCount: number;
   ltpCount: number;
@@ -91,11 +93,19 @@ export async function runSync(
   const issuesPayload: IssuesResponse = { updatedAt, issues: mergedIssues };
   await env.MYIPO_KV.put(KV_ISSUES, JSON.stringify(issuesPayload));
 
+  const prevCal = await env.MYIPO_KV.get<CalendarResponse>(KV_CALENDAR, 'json');
   const calendarRaw = env.CALENDAR_UPSTREAM_URL
     ? await fetchJsonOrNull(env.CALENDAR_UPSTREAM_URL)
     : null;
-  const events = normalizeCalendarEvents(calendarRaw, mergedIssues);
-  const calendarPayload: CalendarResponse = { updatedAt, events };
+  const events = normalizeCalendarEvents(
+    calendarRaw,
+    mergedIssues,
+    'holiday',
+    now,
+  );
+  const finalEvents =
+    events.length > 0 ? events : (prevCal?.events ?? []);
+  const calendarPayload: CalendarResponse = { updatedAt, events: finalEvents };
   await env.MYIPO_KV.put(KV_CALENDAR, JSON.stringify(calendarPayload));
 
   let ltpCount = 0;
@@ -129,8 +139,10 @@ export async function runSync(
   }
 
   return {
+    primaryCount: primaryIssues.length,
+    cdscCount: cdscIssues.length,
     issuesCount: mergedIssues.length,
-    calendarCount: events.length,
+    calendarCount: finalEvents.length,
     ltpCount,
     pushesSent,
     pushesFailed,
@@ -151,7 +163,11 @@ export default {
     }
 
     if (request.method === 'GET' && path === '/v1/issues') {
-      const cached = await env.MYIPO_KV.get<IssuesResponse>(KV_ISSUES, 'json');
+      let cached = await env.MYIPO_KV.get<IssuesResponse>(KV_ISSUES, 'json');
+      if (!cached || cached.issues.length === 0) {
+        await runSync(env);
+        cached = await env.MYIPO_KV.get<IssuesResponse>(KV_ISSUES, 'json');
+      }
       return jsonResponse(
         cached ?? { updatedAt: new Date(0).toISOString(), issues: [] },
         200,
@@ -160,10 +176,14 @@ export default {
     }
 
     if (request.method === 'GET' && path === '/v1/calendar') {
-      const cached = await env.MYIPO_KV.get<CalendarResponse>(
+      let cached = await env.MYIPO_KV.get<CalendarResponse>(
         KV_CALENDAR,
         'json',
       );
+      if (!cached || cached.events.length === 0) {
+        await runSync(env);
+        cached = await env.MYIPO_KV.get<CalendarResponse>(KV_CALENDAR, 'json');
+      }
       return jsonResponse(
         cached ?? { updatedAt: new Date(0).toISOString(), events: [] },
         200,

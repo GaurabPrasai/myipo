@@ -6,6 +6,8 @@ import type {
   NormalizedIssue,
 } from './types';
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 function toIsoDate(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim();
@@ -51,15 +53,28 @@ export function normalizeIssueStatus(
     .toLowerCase()
     .replace(/[^a-z]/g, '');
   if (status.includes('result')) return 'result_out';
-  if (status.includes('upcoming') || status.includes('soon') || status.includes('pending')) {
+  if (
+    status.includes('upcoming') ||
+    status.includes('comingsoon') ||
+    status.includes('soon') ||
+    status.includes('pending')
+  ) {
+    // If explicit dates show the issue is already open or closed, honor dates.
+    if (ISO_DATE_RE.test(openDate) && openDate <= todayIso) {
+      if (ISO_DATE_RE.test(closeDate) && closeDate < todayIso) return 'closed';
+      return 'open';
+    }
     return 'upcoming';
   }
   if (status.includes('closed') || status.includes('expired')) {
     return 'closed';
   }
-  if (status === 'open') return 'open';
-  if (openDate > todayIso) return 'upcoming';
-  if (closeDate < todayIso) return 'closed';
+  if (status === 'open') {
+    if (ISO_DATE_RE.test(closeDate) && closeDate < todayIso) return 'closed';
+    return 'open';
+  }
+  if (ISO_DATE_RE.test(openDate) && openDate > todayIso) return 'upcoming';
+  if (ISO_DATE_RE.test(closeDate) && closeDate < todayIso) return 'closed';
   return 'open';
 }
 
@@ -68,12 +83,21 @@ export function normalizeIssues(
   now: Date = new Date(),
 ): NormalizedIssue[] {
   const todayIso = now.toISOString().slice(0, 10);
-  const items = extractArray(raw, ['issues', 'object', 'data', 'items', 'list']);
+  const items = extractArray(raw, [
+    'issues',
+    'content',
+    'object',
+    'data',
+    'items',
+    'list',
+  ]);
   const byId = new Map<string, NormalizedIssue>();
 
   for (const entry of items) {
     if (!entry || typeof entry !== 'object') continue;
     const map = entry as Record<string, unknown>;
+    if (map.isActive === false) continue;
+
     const id = String(map.id ?? map.companyShareId ?? map.issueId ?? '').trim();
     const companyName = String(
       map.companyName ?? map.name ?? map.company ?? '',
@@ -83,14 +107,42 @@ export function normalizeIssues(
     const symbol = String(map.symbol ?? map.scrip ?? map.ticker ?? '')
       .trim()
       .toUpperCase();
-    const openDate = toIsoDate(map.openDate ?? map.issueOpenDate, todayIso);
-    const closeDate = toIsoDate(map.closeDate ?? map.issueCloseDate, openDate);
+    const type = normalizeIssueType(
+      map.type ?? map.shareTypeName ?? map.issueType,
+    );
+    const openDate = toIsoDate(
+      map.openDate ?? map.issueOpenDate ?? map.openingDate,
+      '',
+    );
+    const closeDate = toIsoDate(
+      map.extendedClosingDate ??
+        map.closeDate ??
+        map.issueCloseDate ??
+        map.closingDate,
+      openDate,
+    );
+    const hasResultDate =
+      typeof map.resultPublishedDate === 'string' &&
+      map.resultPublishedDate.trim().length > 0;
     const resultAvailable =
-      map.resultAvailable === true || map.isFileUploaded === true;
+      map.resultAvailable === true ||
+      map.isFileUploaded === true ||
+      hasResultDate;
+    const status = normalizeIssueStatus(
+      map.status,
+      openDate,
+      closeDate,
+      resultAvailable,
+      todayIso,
+    );
+
     const sharePrice = toNumber(map.sharePrice ?? map.price ?? map.minPrice, 100);
+    const defaultMinShares = type === 'MUTUAL_FUND' ? 100 : 10;
     const minShares = Math.max(
       1,
-      Math.round(toNumber(map.minShares ?? map.minUnit, 10)),
+      Math.round(
+        toNumber(map.minShares ?? map.minimumUnit ?? map.minUnit, defaultMinShares),
+      ),
     );
     const issueManager =
       typeof map.issueManager === 'string' && map.issueManager.trim()
@@ -101,19 +153,14 @@ export function normalizeIssues(
       rawRatio !== undefined && rawRatio !== null && rawRatio !== ''
         ? toNumber(rawRatio, 0)
         : undefined;
+    const bookClosureDate = toIsoDate(map.bookClosureDate, '');
 
     byId.set(id, {
       id,
       companyName,
       symbol,
-      type: normalizeIssueType(map.type ?? map.shareTypeName ?? map.issueType),
-      status: normalizeIssueStatus(
-        map.status,
-        openDate,
-        closeDate,
-        resultAvailable,
-        todayIso,
-      ),
+      type,
+      status,
       openDate,
       closeDate,
       sharePrice,
@@ -123,12 +170,15 @@ export function normalizeIssues(
       ...(subscriptionRatio !== undefined && subscriptionRatio > 0
         ? { subscriptionRatio }
         : {}),
-    });
+      ...(bookClosureDate ? { bookClosureDate } : {}),
+    } as NormalizedIssue);
   }
 
-  return Array.from(byId.values()).sort((a, b) =>
-    a.closeDate.localeCompare(b.closeDate),
-  );
+  return Array.from(byId.values()).sort((a, b) => {
+    const ad = a.closeDate || a.openDate || '9999-12-31';
+    const bd = b.closeDate || b.openDate || '9999-12-31';
+    return ad.localeCompare(bd);
+  });
 }
 
 /**
@@ -211,8 +261,14 @@ export function mergeIssuesWithResults(
   return merged;
 }
 
-function normalizeEventType(raw: unknown): CalendarEventType {
-  const value = String(raw ?? '')
+function normalizeEventType(
+  raw: unknown,
+  fallback: CalendarEventType = 'other',
+): CalendarEventType {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return fallback;
+  }
+  const value = String(raw)
     .toLowerCase()
     .replace(/[^a-z]/g, '');
   if (value.includes('holiday')) return 'holiday';
@@ -221,24 +277,38 @@ function normalizeEventType(raw: unknown): CalendarEventType {
   if (value.includes('lockin') || value.includes('promoter')) return 'lock_in';
   if (value.includes('open')) return 'ipo_open';
   if (value.includes('close')) return 'ipo_close';
-  return 'other';
+  return fallback;
 }
 
 export function normalizeCalendarEvents(
   raw: unknown,
   issues: NormalizedIssue[] = [],
+  defaultEventType: CalendarEventType = 'other',
+  now: Date = new Date(),
 ): CalendarEvent[] {
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const items = extractArray(raw, ['events', 'calendar', 'data', 'items']);
+  const todayIso = now.toISOString().slice(0, 10);
+  const items = extractArray(raw, [
+    'events',
+    'content',
+    'calendar',
+    'data',
+    'items',
+  ]);
   const byId = new Map<string, CalendarEvent>();
 
   for (const entry of items) {
     if (!entry || typeof entry !== 'object') continue;
     const map = entry as Record<string, unknown>;
-    const title = String(map.title ?? map.name ?? '').trim();
+    if (map.isActive === false) continue;
+
+    const title = String(
+      map.title ?? map.name ?? map.description ?? '',
+    ).trim();
     const date = toIsoDate(map.date ?? map.eventDate, '');
     if (!title || !date) continue;
-    const id = String(map.id ?? `${date}-${title.toLowerCase().replace(/\s+/g, '-')}`);
+    const id = String(
+      map.id ?? `${date}-${title.toLowerCase().replace(/\s+/g, '-')}`,
+    );
     const symbol =
       typeof map.symbol === 'string' && map.symbol.trim()
         ? map.symbol.trim().toUpperCase()
@@ -248,7 +318,9 @@ export function normalizeCalendarEvents(
         ? String(map.issueId).trim() || undefined
         : undefined;
     const description =
-      typeof map.description === 'string' && map.description.trim()
+      map.title &&
+      typeof map.description === 'string' &&
+      map.description.trim()
         ? map.description.trim()
         : undefined;
 
@@ -256,18 +328,39 @@ export function normalizeCalendarEvents(
       id,
       title,
       date,
-      type: normalizeEventType(map.type ?? map.category),
+      type: normalizeEventType(map.type ?? map.category, defaultEventType),
       ...(symbol ? { symbol } : {}),
       ...(issueId ? { issueId } : {}),
       ...(description ? { description } : {}),
     });
   }
 
-  // Synthesize open/close milestones for active or upcoming issues.
+  // Synthesize open/close/book-close milestones for dated active or upcoming issues.
   for (const issue of issues) {
+    const bookClose = (issue as NormalizedIssue & { bookClosureDate?: string })
+      .bookClosureDate;
+    if (bookClose && ISO_DATE_RE.test(bookClose) && bookClose >= todayIso) {
+      const bcId = `issue-bookclose-${issue.id}`;
+      if (!byId.has(bcId)) {
+        byId.set(bcId, {
+          id: bcId,
+          title: `${issue.companyName} book close`,
+          date: bookClose,
+          type: 'book_close',
+          symbol: issue.symbol || undefined,
+          issueId: issue.id,
+          description: `${issue.type} book closure date`,
+        });
+      }
+    }
+
     if (issue.status !== 'open' && issue.status !== 'upcoming') continue;
     const openId = `issue-open-${issue.id}`;
-    if (!byId.has(openId) && issue.openDate >= todayIso) {
+    if (
+      !byId.has(openId) &&
+      ISO_DATE_RE.test(issue.openDate) &&
+      issue.openDate >= todayIso
+    ) {
       byId.set(openId, {
         id: openId,
         title: `${issue.companyName} opens`,
@@ -279,7 +372,11 @@ export function normalizeCalendarEvents(
       });
     }
     const closeId = `issue-close-${issue.id}`;
-    if (!byId.has(closeId) && issue.closeDate >= todayIso) {
+    if (
+      !byId.has(closeId) &&
+      ISO_DATE_RE.test(issue.closeDate) &&
+      issue.closeDate >= todayIso
+    ) {
       byId.set(closeId, {
         id: closeId,
         title: `${issue.companyName} closes`,
@@ -300,21 +397,30 @@ export function normalizeLtpMap(raw: unknown): Record<string, number> {
   if (!raw || typeof raw !== 'object') return prices;
 
   const root = raw as Record<string, unknown>;
-  if (root.prices && typeof root.prices === 'object' && !Array.isArray(root.prices)) {
-    for (const [symbol, value] of Object.entries(root.prices as Record<string, unknown>)) {
+  if (
+    root.prices &&
+    typeof root.prices === 'object' &&
+    !Array.isArray(root.prices)
+  ) {
+    for (const [symbol, value] of Object.entries(
+      root.prices as Record<string, unknown>,
+    )) {
       const price = toNumber(value, 0);
       if (price > 0) prices[symbol.toUpperCase()] = price;
     }
     return prices;
   }
 
-  const list = extractArray(raw, ['data', 'items', 'securities', 'object']);
+  const list = extractArray(raw, ['content', 'data', 'items', 'securities', 'object']);
   if (list.length > 0) {
     for (const item of list) {
       if (!item || typeof item !== 'object') continue;
       const map = item as Record<string, unknown>;
       const symbol = String(map.symbol ?? map.scrip ?? '').trim().toUpperCase();
-      const price = toNumber(map.ltp ?? map.lastTradedPrice ?? map.closePrice, 0);
+      const price = toNumber(
+        map.ltp ?? map.lastTradedPrice ?? map.closePrice,
+        0,
+      );
       if (symbol && price > 0) prices[symbol] = price;
     }
     return prices;
@@ -332,7 +438,12 @@ function extractArray(raw: unknown, keys: string[]): unknown[] {
   if (!raw || typeof raw !== 'object') return [];
   const obj = raw as Record<string, unknown>;
   for (const key of keys) {
-    if (Array.isArray(obj[key])) return obj[key] as unknown[];
+    const value = obj[key];
+    if (Array.isArray(value)) return value;
+    if (value && typeof value === 'object' && key === 'data') {
+      const nested = extractArray(value, ['content', 'items', 'events', 'issues', 'list']);
+      if (nested.length > 0) return nested;
+    }
   }
   if (obj.body && typeof obj.body === 'object') {
     return extractArray(obj.body, keys);

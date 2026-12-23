@@ -41,7 +41,7 @@ class FeedService {
   /// Configure at build time with `--dart-define=MYIPO_API_BASE_URL=https://...`
   static const String defaultBaseUrl = String.fromEnvironment(
     'MYIPO_API_BASE_URL',
-    defaultValue: '',
+    defaultValue: 'https://myipo-api.gauravprasaigp.workers.dev',
   );
 
   static FeedService? _instance;
