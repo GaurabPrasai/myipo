@@ -128,6 +128,47 @@ void main() {
       expect(restored.symbol, '');
       expect(restored.minShares, 10);
       expect(restored.status, 'open');
+      expect(restored.datesConfirmed, isFalse);
+    });
+
+    test('undated upcoming and open issues sort after dated issues', () {
+      final now = DateTime(2026, 12, 23);
+      final undatedOpen = Ipo.fromJson({
+        'id': 'u1',
+        'companyName': 'Undated Right',
+        'symbol': 'UR',
+        'type': 'RIGHT',
+        'status': 'open',
+        'openDate': '',
+        'closeDate': '',
+      });
+      expect(undatedOpen.datesConfirmed, isFalse);
+      expect(undatedOpen.isOpenAt(now), isTrue);
+      expect(undatedOpen.closingUrgentAt(now), isFalse);
+
+      final datedUpcoming = Ipo.fromJson({
+        'id': 'd1',
+        'companyName': 'Dated IPO',
+        'symbol': 'DI',
+        'type': 'IPO',
+        'status': 'upcoming',
+        'openDate': '2027-01-01',
+        'closeDate': '2027-01-05',
+      });
+      final undatedUpcoming = Ipo.fromJson({
+        'id': 'u2',
+        'companyName': 'Pipeline Debenture',
+        'symbol': 'PD',
+        'type': 'DEBENTURE',
+        'status': 'upcoming',
+        'openDate': '',
+        'closeDate': '',
+      });
+      final sorted = Ipo.filterUpcomingAt(
+        [undatedUpcoming, datedUpcoming],
+        now,
+      );
+      expect(sorted.map((e) => e.id), ['d1', 'u2']);
     });
   });
 }

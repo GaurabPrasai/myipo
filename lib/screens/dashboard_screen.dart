@@ -16,6 +16,11 @@ import '../theme/app_theme.dart';
 import '../utils/portfolio_math.dart';
 import '../widgets/shared_widgets.dart';
 
+final NumberFormat _dashMoneyFmt = NumberFormat('#,##0.00', 'en_US');
+final NumberFormat _dashIntFmt = NumberFormat('#,##0', 'en_US');
+final DateFormat _dashHeaderDateFmt = DateFormat('EEE, MMM d');
+final DateFormat _dashShortDateFmt = DateFormat('MMM d');
+
 class DashboardScreen extends StatefulWidget {
   final StorageService storage;
   final ValueChanged<int> onNavigate;
@@ -285,7 +290,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     final account = _apiAccount;
     final trades = _trades;
     final summary = summarizePortfolio(trades);
-    final fmtMoney = NumberFormat('#,##0.00', 'en_US');
+    final fmtMoney = _dashMoneyFmt;
 
     return Scaffold(
       backgroundColor: context.appBg,
@@ -308,7 +313,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    DateFormat('EEE, MMM d').format(now).toUpperCase(),
+                    _dashHeaderDateFmt.format(now).toUpperCase(),
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
@@ -777,8 +782,8 @@ class _UpcomingIpoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final openText = DateFormat('MMM d').format(ipo.openDate);
-    final closeText = DateFormat('MMM d').format(ipo.closeDate);
+    final openText = _dashShortDateFmt.format(ipo.openDate);
+    final closeText = _dashShortDateFmt.format(ipo.closeDate);
     return SurfaceCard(
       radius: 16,
       padding: const EdgeInsets.all(14),
@@ -813,7 +818,9 @@ class _UpcomingIpoCard extends StatelessWidget {
                   runSpacing: 6,
                   children: [
                     StatusBadge(
-                      label: 'Opens $openText',
+                      label: ipo.datesConfirmed
+                          ? 'Opens $openText'
+                          : 'Coming soon',
                       type: StatusType.warning,
                       icon: Icons.event_outlined,
                     ),
@@ -823,7 +830,9 @@ class _UpcomingIpoCard extends StatelessWidget {
                       bgColor: context.appSurfaceAlt,
                     ),
                     TagChip(
-                      label: '$openText – $closeText',
+                      label: ipo.datesConfirmed
+                          ? '$openText – $closeText'
+                          : 'Dates TBA',
                       color: context.appInkMuted,
                       bgColor: context.appSurfaceAlt,
                     ),
@@ -846,11 +855,15 @@ class _IpoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasDates = ipo.datesConfirmed;
     final daysLeft = ipo.daysLeft;
-    final urgent = ipo.closingUrgent;
+    final urgent = hasDates && ipo.closingUrgent;
     final String urgencyLabel;
     final StatusType urgencyType;
-    if (!urgent) {
+    if (!hasDates) {
+      urgencyLabel = 'Open · Dates TBA';
+      urgencyType = StatusType.info;
+    } else if (!urgent) {
       urgencyLabel = '$daysLeft days left';
       urgencyType = StatusType.neutral;
     } else if (daysLeft <= 0) {
@@ -860,7 +873,7 @@ class _IpoCard extends StatelessWidget {
       urgencyLabel = 'Closes tomorrow';
       urgencyType = StatusType.warning;
     }
-    final fmt = NumberFormat('#,##0', 'en_US');
+    final fmt = _dashIntFmt;
 
     return SurfaceCard(
       radius: 16,
@@ -942,12 +955,14 @@ class _IpoCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          _IpoTimeline(
-            openDate: ipo.openDate,
-            closeDate: ipo.closeDate,
-            urgent: urgent,
-          ),
+          if (hasDates) ...[
+            const SizedBox(height: 12),
+            _IpoTimeline(
+              openDate: ipo.openDate,
+              closeDate: ipo.closeDate,
+              urgent: urgent,
+            ),
+          ],
         ],
       ),
     );

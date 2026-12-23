@@ -72,31 +72,50 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     super.dispose();
   }
 
-  Future<void> _loadCapitals() async {
-    final capitals = await IpoApiService.instance.fetchCapitals(
-      storage: widget.storage,
-    );
-    if (!mounted) return;
+  Capital? _matchDp(List<Capital> capitals) {
     final a = widget.account;
-    Capital? selected;
-    if (a != null && a.dpClientId.isNotEmpty) {
-      for (final c in capitals) {
-        if (c.id.toString() == a.dpClientId) {
-          selected = c;
-          break;
-        }
-      }
-      selected ??= Capital(
-        id: int.tryParse(a.dpClientId) ?? 0,
-        code: '',
-        name: a.dpName.isNotEmpty ? a.dpName : 'DP ${a.dpClientId}',
-      );
+    if (a == null || a.dpClientId.isEmpty) return null;
+    for (final c in capitals) {
+      if (c.id.toString() == a.dpClientId) return c;
     }
-    setState(() {
-      _capitals = capitals;
-      _loadingCapitals = false;
-      _selectedDp ??= selected;
-    });
+    return Capital(
+      id: int.tryParse(a.dpClientId) ?? 0,
+      code: '',
+      name: a.dpName.isNotEmpty ? a.dpName : 'DP ${a.dpClientId}',
+    );
+  }
+
+  Future<void> _loadCapitals() async {
+    // Seed immediately from cached/offline DP list so the picker opens in 0ms.
+    final offline = IpoApiService.instance.offlineCapitals();
+    final cachedRaw = widget.storage.getCachedCapitals();
+    final seed = (cachedRaw != null && cachedRaw.isNotEmpty)
+        ? cachedRaw
+            .map(Capital.fromJson)
+            .where((c) => c.id != 0 && c.name.isNotEmpty)
+            .toList()
+        : offline;
+    if (mounted) {
+      setState(() {
+        _capitals = seed.isNotEmpty ? seed : offline;
+        _loadingCapitals = false;
+        _selectedDp ??= _matchDp(_capitals);
+      });
+    }
+
+    // Refresh live list from MeroShare in the background without blocking UI.
+    try {
+      final live = await IpoApiService.instance.fetchCapitals(
+        storage: widget.storage,
+      );
+      if (!mounted || live.isEmpty) return;
+      setState(() {
+        _capitals = live;
+        _selectedDp ??= _matchDp(live);
+      });
+    } catch (_) {
+      // Offline/cached seed remains active.
+    }
   }
 
   Future<void> _pickDp() async {

@@ -9,6 +9,7 @@ class Ipo {
   final int minShares;
   final String status; // 'open', 'upcoming', 'result_out', 'closed'
   final bool resultAvailable;
+  final bool datesConfirmed;
   final String? issueManager;
   final double? subscriptionRatio;
 
@@ -23,6 +24,7 @@ class Ipo {
     required this.minShares,
     required this.status,
     this.resultAvailable = false,
+    this.datesConfirmed = true,
     this.issueManager,
     this.subscriptionRatio,
   });
@@ -43,14 +45,17 @@ class Ipo {
   /// True while the issue is open through the end of its close date.
   ///
   /// This is deliberately date-based: cached listings from earlier runs must
-  /// not linger once their close date has passed.
+  /// not linger once their close date has passed. Undated live feed issues
+  /// marked `open` remain visible until the feed updates them.
   bool isOpenAt(DateTime now) {
     if (status != 'open') return false;
+    if (!datesConfirmed) return true;
     return !_day(now).isAfter(_day(closeDate));
   }
 
   /// True if closing today or tomorrow as of [now] (24-hour / last-day reminder band).
-  bool closingUrgentAt(DateTime now) => isOpenAt(now) && daysLeftAt(now) <= 1;
+  bool closingUrgentAt(DateTime now) =>
+      isOpenAt(now) && datesConfirmed && daysLeftAt(now) <= 1;
 
   /// True if closing today or tomorrow (24-hour / last-day reminder band).
   bool get closingUrgent => closingUrgentAt(DateTime.now());
@@ -65,23 +70,33 @@ class Ipo {
       if (ipo.id.isNotEmpty && !seen.add(ipo.id)) continue;
       open.add(ipo);
     }
-    open.sort((a, b) => a.closeDate.compareTo(b.closeDate));
+    open.sort((a, b) {
+      if (a.datesConfirmed != b.datesConfirmed) {
+        return a.datesConfirmed ? -1 : 1;
+      }
+      return a.closeDate.compareTo(b.closeDate);
+    });
     return open;
   }
 
   /// Filters cached/fetched issues down to upcoming issues whose close date
-  /// has not passed as of [now], deduped by id and ordered by open date first.
+  /// has not passed as of [now], deduped by id with dated issues first.
   static List<Ipo> filterUpcomingAt(Iterable<Ipo> ipos, DateTime now) {
     final seen = <String>{};
     final upcoming = <Ipo>[];
     final today = _day(now);
     for (final ipo in ipos) {
       if (ipo.status != 'upcoming') continue;
-      if (today.isAfter(_day(ipo.closeDate))) continue;
+      if (ipo.datesConfirmed && today.isAfter(_day(ipo.closeDate))) continue;
       if (ipo.id.isNotEmpty && !seen.add(ipo.id)) continue;
       upcoming.add(ipo);
     }
-    upcoming.sort((a, b) => a.openDate.compareTo(b.openDate));
+    upcoming.sort((a, b) {
+      if (a.datesConfirmed != b.datesConfirmed) {
+        return a.datesConfirmed ? -1 : 1;
+      }
+      return a.openDate.compareTo(b.openDate);
+    });
     return upcoming;
   }
 
@@ -96,6 +111,7 @@ class Ipo {
     int? minShares,
     String? status,
     bool? resultAvailable,
+    bool? datesConfirmed,
     String? issueManager,
     double? subscriptionRatio,
   }) {
@@ -110,6 +126,7 @@ class Ipo {
       minShares: minShares ?? this.minShares,
       status: status ?? this.status,
       resultAvailable: resultAvailable ?? this.resultAvailable,
+      datesConfirmed: datesConfirmed ?? this.datesConfirmed,
       issueManager: issueManager ?? this.issueManager,
       subscriptionRatio: subscriptionRatio ?? this.subscriptionRatio,
     );
@@ -125,6 +142,9 @@ class Ipo {
   factory Ipo.fromJson(Map<String, dynamic> json) {
     final open = _tryParseDate(json['openDate']);
     final close = _tryParseDate(json['closeDate']);
+    final explicitConfirmed = json['datesConfirmed'] is bool
+        ? json['datesConfirmed'] as bool
+        : (open != null || close != null);
     final fallback = DateTime.now();
     return Ipo(
       id: (json['id'] ?? '').toString(),
@@ -137,6 +157,7 @@ class Ipo {
       minShares: (json['minShares'] as num?)?.toInt() ?? 10,
       status: (json['status'] ?? 'open').toString(),
       resultAvailable: json['resultAvailable'] == true,
+      datesConfirmed: explicitConfirmed,
       issueManager: json['issueManager']?.toString(),
       subscriptionRatio: (json['subscriptionRatio'] as num?)?.toDouble(),
     );
@@ -153,6 +174,7 @@ class Ipo {
     'minShares': minShares,
     'status': status,
     'resultAvailable': resultAvailable,
+    'datesConfirmed': datesConfirmed,
     if (issueManager != null) 'issueManager': issueManager,
     if (subscriptionRatio != null) 'subscriptionRatio': subscriptionRatio,
   };

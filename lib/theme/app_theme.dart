@@ -43,7 +43,8 @@ extension AppColors on BuildContext {
       isDark ? const Color(0xFF55534C) : const Color(0xFFB0ADA3);
 
   // Semantic
-  Color get appAccent => const Color(0xFF3D5FE8);
+  Color get appAccent =>
+      isDark ? const Color(0xFF7B95FA) : const Color(0xFF3D5FE8);
   Color get appAccentLight =>
       isDark ? const Color(0xFF1C2852) : const Color(0xFFEBF0FF);
   Color get appSuccess => isDark ? const Color(0xFF4CC38A) : const Color(0xFF15803D);
@@ -223,7 +224,7 @@ class AppTheme {
         ),
       );
 
-  static ThemeData get light => ThemeData(
+  static final ThemeData light = ThemeData(
     useMaterial3: true,
     brightness: Brightness.light,
     colorScheme: ColorScheme.fromSeed(
@@ -304,7 +305,7 @@ class AppTheme {
     ),
   );
 
-  static ThemeData get dark => ThemeData(
+  static final ThemeData dark = ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
     colorScheme: ColorScheme.fromSeed(

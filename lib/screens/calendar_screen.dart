@@ -7,6 +7,8 @@ import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/shared_widgets.dart';
 
+final DateFormat _calendarDateFmt = DateFormat('EEE, MMM d, yyyy');
+
 class CalendarScreen extends StatefulWidget {
   final StorageService storage;
   const CalendarScreen({super.key, required this.storage});
@@ -19,6 +21,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
   List<CalendarEvent> _events = [];
   bool _loading = true;
   bool _fromCache = false;
+  bool _showPast = false;
   String _filter = 'all';
 
   static const _filters = [
@@ -54,23 +57,28 @@ class _CalendarScreenState extends State<CalendarScreen> {
   }
 
   List<CalendarEvent> get _filteredEvents {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final byDate = _showPast
+        ? _events
+        : _events.where((e) => !e.date.isBefore(today)).toList();
     return switch (_filter) {
-      'ipo' => _events
+      'ipo' => byDate
           .where((e) => e.type == 'ipo_open' || e.type == 'ipo_close')
           .toList(),
-      'holiday' => _events.where((e) => e.type == 'holiday').toList(),
-      'agm' => _events
+      'holiday' => byDate.where((e) => e.type == 'holiday').toList(),
+      'agm' => byDate
           .where((e) => e.type == 'agm' || e.type == 'book_close')
           .toList(),
-      'lock_in' => _events.where((e) => e.type == 'lock_in').toList(),
-      _ => _events,
+      'lock_in' => byDate.where((e) => e.type == 'lock_in').toList(),
+      _ => byDate,
     };
   }
 
   @override
   Widget build(BuildContext context) {
     final visible = _filteredEvents;
-    final dateFmt = DateFormat('EEE, MMM d, yyyy');
+    final dateFmt = _calendarDateFmt;
 
     final grouped = <String, List<CalendarEvent>>{};
     for (final event in visible) {
@@ -81,8 +89,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
     return Scaffold(
       backgroundColor: context.appBg,
       appBar: AppBar(
-        title: const Text('NEPSE Calendar'),
+        title: const Text('Calendar'),
         actions: [
+          TextButton(
+            onPressed: () => setState(() => _showPast = !_showPast),
+            child: Text(_showPast ? 'Upcoming' : 'Show past'),
+          ),
           IconButton(
             tooltip: 'Refresh calendar',
             onPressed: _refresh,
