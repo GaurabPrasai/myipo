@@ -52,15 +52,17 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
 *Goal: Deliver reliable background alerts and decouple the app from brittle third-party scrapers.*
 
 - [x] **Cloudflare Worker normalized feed API (KV cached)**
-  - `GET /v1/issues` — normalized `open`, `upcoming`, `closed`, `result_out` issues across IPO, FPO, Right Share, Mutual Fund, Debenture, and Auction (`worker/src/normalize.ts`, `index.ts`).
-  - `GET /v1/calendar` — NEPSE holidays, IPO/book-close/AGM dates, promoter lock-in unlocks.
+  - `GET /v1/issues` — live ShareHub Nepal `public-offering` feed merged with CDSC `fileUploaded` (`100` items: `open`, `upcoming`, `result_out`, `closed`) with last-good-KV fallback and cold-start lazy sync (`worker/src/normalize.ts`, `index.ts`).
+  - `GET /v1/calendar` — live ShareHub Nepal holidays merged with derived IPO open/close/book-close milestones (`47` events).
   - `GET /v1/market/ltp` — cached scrip LTP map for future portfolio P&L.
 - [x] **Cloudflare Cron -> FCM HTTP v1 push pipeline**
   - Cron detects state transitions (`upcoming -> open`, `closes_in_24h` deduped, `result_published`) with cold-start guard and dispatches real RS256 OAuth2 FCM HTTP v1 topic messages (`ipo_open`, `ipo_closing`, `ipo_result`) with deep-link `{ type, issueId, symbol }`.
+  - Deployed to `https://myipo-api.gauravprasaigp.workers.dev` (KV `f46d5c4fd5d8459f89cbc63934ade8d8`).
 - [x] **Flutter FCM & Feed integration**
-  - Integrated `firebase_core`, `firebase_messaging`, `com.google.gms.google-services`, `PushService`, `FeedService`, Dashboard Upcoming section, and `CalendarScreen`.
-  - Notification taps (foreground/background/terminated) deep-link to matching IPO / Result tabs.
-  - *Pending setup:* Place `android/app/google-services.json`, create KV namespace & upload `FIREBASE_SERVICE_ACCOUNT_JSON` secret via Wrangler, then run USB release verification.
+  - Integrated `firebase_core`, `firebase_messaging`, `com.google.gms.google-services`, `PushService`, `FeedService` (defaulting to live Worker URL), Dashboard Upcoming section, and `CalendarScreen`.
+  - Original clean-room `myIpo` branding: royal blue `#3D5FE8` + emerald `#4CC38A` geometric rising-M logo, vector adaptive & Android 13 monochrome icons, light/dark splash screens, unified `myIpo` label, and `1024`/`512` masters under `branding/`.
+  - Perf & size polish: lazy-mounted `MainShell` tabs, cached `ThemeData`, hoisted `DateFormat`/`NumberFormat`, instant offline-seeded DP picker, and tightened ProGuard rules → **`18.47 MB`** `arm64-v8a` release APK (down 64% from `51.04 MB` universal APK), **`1535ms` cold start** (down from `2105ms`), **`4.69%` janky frames**.
+  - Verified via USB `adb` on `4a451da9` (Firebase init OK, zero crashes/R8/TLS errors, visual QA fixes landed for undated TBA issues, dark-mode accent contrast `#7B95FA`, upcoming-first Calendar, and adaptive icon padding).
 
 ---
 
