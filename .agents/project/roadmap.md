@@ -43,7 +43,8 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
 - [x] **Two-tier result checker (`BulkResultScreen`)**
   - Stop mixing `iporesult.cdsc.com.np` IDs into MeroShare `active/search/`.
   - **Tier 1 (Saved MeroShare Accounts — No CAPTCHA):** Fetch applied/published issues via `applicantForm/active/search/` -> `report/detail/{formId}` per account, and add a 1-tap **"Add Allotted to Portfolio"** action creating `AllotedTrade` entries.
-  - **Tier 2 (BOID-Only Guest Check):** Use `iporesult.cdsc.com.np` only for guest/BOID-only quick checks with a streamlined manual CAPTCHA entry modal (no LiteRT/ONNX models).
+  - **Tier 2 (BOID-Only Guest Check):** Embeds CDSC's official public `iporesult.cdsc.com.np` portal inside Android's System WebView (`webview_flutter`, restricted strictly to `https://iporesult.cdsc.com.np/`) so F5 WAF session JS/cookies work naturally with manual CAPTCHA entry (no LiteRT/ONNX models), paired with an encrypted local Saved Guest BOIDs quick-copy bar (masked in UI).
+  - Tier 1 lookback expanded to 6 months (`size: 50`) and redundant WAF-blocked Dashboard `iporesult` HTTP fetch removed.
 - [x] **Verification:** Mocked unit tests for auth TTL cache, expiry flags, WAF detection, sequential queue/resume, and Tier 1 result parsing (`ALLOTED` spelling).
 
 ---
