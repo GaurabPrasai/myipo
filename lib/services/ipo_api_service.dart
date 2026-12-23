@@ -607,7 +607,7 @@ class IpoApiService {
 
   Map<String, dynamic> _activeSearchPayload() {
     final today = _now();
-    final twoMonthsAgo = DateTime(today.year, today.month - 2, today.day);
+    final sixMonthsAgo = DateTime(today.year, today.month - 6, today.day);
     return {
       'filterFieldParams': [
         {
@@ -620,7 +620,7 @@ class IpoApiService {
         },
       ],
       'page': 1,
-      'size': 20,
+      'size': 50,
       'searchRoleViewConstants': 'VIEW_APPLICANT_FORM_COMPLETE',
       'filterDateParams': [
         {
@@ -628,7 +628,7 @@ class IpoApiService {
           'condition': '',
           'alias': '',
           'value':
-              "BETWEEN '${_formatIsoDate(twoMonthsAgo)}' AND '${_formatIsoDate(today)}'",
+              "BETWEEN '${_formatIsoDate(sixMonthsAgo)}' AND '${_formatIsoDate(today)}'",
         },
       ],
     };

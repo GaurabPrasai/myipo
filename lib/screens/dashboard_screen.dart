@@ -9,7 +9,6 @@ import '../screens/calendar_screen.dart';
 import '../screens/portfolio_screen.dart';
 import '../services/feed_service.dart';
 import '../services/ipo_api_service.dart';
-import '../services/iporesult_service.dart';
 import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
@@ -144,13 +143,13 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (mounted) {
       setState(() => _initialLoad = false);
     }
-
-    // Fetch published public results in the background so it never blocks startup.
-    unawaited(_fetchPublicResults());
   }
 
   Future<void> _fetchFeedIssues() async {
     final feed = await FeedService.instance.fetchIssues(storage: widget.storage);
+    if (feed.results.isNotEmpty) {
+      await widget.storage.cacheResultIpos(feed.results);
+    }
     if (!mounted) return;
     setState(() {
       _feedOpenIpos = feed.open;
@@ -163,7 +162,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           feedOpen: feed.open,
         );
       }
-      if (_resultIpos.isEmpty && feed.results.isNotEmpty) {
+      if (feed.results.isNotEmpty) {
         _resultIpos = feed.results;
       }
     });
@@ -192,44 +191,11 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
-  Future<void> _fetchPublicResults() async {
-    try {
-      final session = await IpoResultService.instance.fetchGuestIssues();
-      final now = DateTime.now();
-      final resultIpos = session.issues
-          .map(
-            (issue) => Ipo(
-              id: issue.id,
-              companyName: issue.name,
-              symbol: issue.scrip,
-              type: 'IPO',
-              openDate: now,
-              closeDate: now,
-              sharePrice: 100.0,
-              minShares: 10,
-              status: 'result_out',
-              resultAvailable: issue.resultAvailable,
-            ),
-          )
-          .toList();
-
-      if (mounted && resultIpos.isNotEmpty) {
-        setState(() {
-          _resultIpos = resultIpos;
-        });
-        await widget.storage.cacheResultIpos(resultIpos);
-      }
-    } catch (_) {
-      // Silent fail.
-    }
-  }
-
   Future<void> _fetch({bool isRefresh = false}) async {
     if (isRefresh) {
       setState(() => _refreshing = true);
     }
     try {
-      unawaited(_fetchPublicResults());
       unawaited(_fetchFeedIssues());
       final account = _apiAccount;
       if (account == null) {

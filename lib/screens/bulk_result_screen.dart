@@ -9,9 +9,9 @@ import '../models/account.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
 import '../services/ipo_api_service.dart';
-import '../services/iporesult_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/guest_result_panel.dart';
 import '../widgets/shared_widgets.dart';
 
 final DateFormat _resultDateFmt = DateFormat('MMM d, yyyy');
@@ -36,6 +36,7 @@ class BulkResultScreen extends StatefulWidget {
   final ValueNotifier<ResultTabRequest?>? tabRequest;
   final IpoApiService? apiService;
   final Duration? tier1Delay;
+  final Widget Function(BuildContext)? guestWebViewBuilder;
 
   const BulkResultScreen({
     super.key,
@@ -43,6 +44,7 @@ class BulkResultScreen extends StatefulWidget {
     this.tabRequest,
     this.apiService,
     this.tier1Delay,
+    this.guestWebViewBuilder,
   });
 
   @override
@@ -52,8 +54,8 @@ class BulkResultScreen extends StatefulWidget {
 class _BulkResultScreenState extends State<BulkResultScreen>
     with AutomaticKeepAliveClientMixin {
   int _tab = 0;
-  final GlobalKey<_GuestCheckPanelState> _guestKey =
-      GlobalKey<_GuestCheckPanelState>();
+  final GlobalKey<GuestResultPanelState> _guestKey =
+      GlobalKey<GuestResultPanelState>();
 
   IpoApiService get _api => widget.apiService ?? IpoApiService.instance;
 
@@ -74,7 +76,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
   String? _tier1Error;
   int _doneCount = 0;
   ResultTabRequest? _pendingTier1Request;
-  String? _pendingGuestIssueId;
+  String? _pendingGuestIssueLabel;
   late int _lastResetEpoch;
   late int _lastAccountsRevision;
   late int _lastTradesRevision;
@@ -103,7 +105,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
       widget.tabRequest!.value = null;
       _tab = initialRequest.tabIndex.clamp(0, 1);
       if (_tab == 1) {
-        _pendingGuestIssueId = initialRequest.guestIssueId;
+        _pendingGuestIssueLabel = _labelForRequest(initialRequest);
       } else if (initialRequest.guestIssueId != null ||
           (initialRequest.issueSymbol?.isNotEmpty ?? false) ||
           (initialRequest.companyName?.isNotEmpty ?? false)) {
@@ -122,6 +124,14 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     super.dispose();
   }
 
+  String? _labelForRequest(ResultTabRequest request) {
+    final name = request.companyName?.trim() ?? '';
+    if (name.isNotEmpty) return name;
+    final symbol = request.issueSymbol?.trim() ?? '';
+    if (symbol.isNotEmpty) return symbol;
+    return null;
+  }
+
   void _handleTabRequest() {
     final request = widget.tabRequest?.value;
     if (request == null) return;
@@ -131,7 +141,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     if (targetTab == 1) {
       setState(() {
         _pendingTier1Request = null;
-        _pendingGuestIssueId = request.guestIssueId;
+        _pendingGuestIssueLabel = _labelForRequest(request);
         _tab = 1;
       });
       return;
@@ -182,16 +192,17 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     if (match != null) {
       setState(() {
         _pendingTier1Request = null;
-        _pendingGuestIssueId = null;
+        _pendingGuestIssueLabel = null;
         _tab = 0;
         _selectedIpo = match;
         _results.clear();
         _doneCount = 0;
       });
-    } else if ((request.guestIssueId?.isNotEmpty ?? false)) {
+    } else if ((request.guestIssueId?.isNotEmpty ?? false) ||
+        _labelForRequest(request) != null) {
       setState(() {
         _pendingTier1Request = null;
-        _pendingGuestIssueId = request.guestIssueId;
+        _pendingGuestIssueLabel = _labelForRequest(request);
         _tab = 1;
       });
     } else {
@@ -224,7 +235,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
         _checking = false;
         _adding = false;
         _pendingTier1Request = null;
-        _pendingGuestIssueId = null;
+        _pendingGuestIssueLabel = null;
       });
       return;
     }
@@ -654,14 +665,18 @@ class _BulkResultScreenState extends State<BulkResultScreen>
           Expanded(
             child: _tab == 0
                 ? _buildTier1(context)
-                : _GuestCheckPanel(
+                : GuestResultPanel(
                     key: _guestKey,
-                    pendingIssueId: _pendingGuestIssueId,
-                    onPendingIssueConsumed: () {
+                    storage: widget.storage,
+                    hasVerifiedAccounts: _eligibleAccounts.isNotEmpty,
+                    onSwitchToSavedAccounts: () => _onTabChanged(0),
+                    preferredIssueLabel: _pendingGuestIssueLabel,
+                    onDismissPreferredIssue: () {
                       if (mounted) {
-                        setState(() => _pendingGuestIssueId = null);
+                        setState(() => _pendingGuestIssueLabel = null);
                       }
                     },
+                    webViewBuilder: widget.guestWebViewBuilder,
                   ),
           ),
         ],
@@ -1808,977 +1823,6 @@ class _ProgressBar extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-// ── Tier 2: BOID Guest Check Panel ───────────────────────────────────────────
-
-class _GuestCheckPanel extends StatefulWidget {
-  final String? pendingIssueId;
-  final VoidCallback? onPendingIssueConsumed;
-  const _GuestCheckPanel({
-    super.key,
-    this.pendingIssueId,
-    this.onPendingIssueConsumed,
-  });
-
-  @override
-  State<_GuestCheckPanel> createState() => _GuestCheckPanelState();
-}
-
-class _GuestCheckPanelState extends State<_GuestCheckPanel> {
-  bool _loading = true;
-  bool _inFlight = false;
-  String? _error;
-  GuestResultSession? _session;
-  bool _publishedOnly = true;
-  String? _highlightedIssueId;
-  String? _handledPendingIssueId;
-
-  IpoResultService get _service => IpoResultService.instance;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _load();
-    });
-  }
-
-  @override
-  void didUpdateWidget(covariant _GuestCheckPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.pendingIssueId != null &&
-        widget.pendingIssueId != oldWidget.pendingIssueId) {
-      _handledPendingIssueId = null;
-      _maybeOpenPendingIssue();
-    }
-  }
-
-  void _maybeOpenPendingIssue() {
-    final targetId = widget.pendingIssueId?.trim();
-    final session = _session;
-    if (targetId == null || targetId.isEmpty || session == null) return;
-    if (_handledPendingIssueId == targetId) return;
-
-    GuestIssue? match;
-    for (final issue in session.issues) {
-      if (issue.id == targetId) {
-        match = issue;
-        break;
-      }
-    }
-    _handledPendingIssueId = targetId;
-    widget.onPendingIssueConsumed?.call();
-    if (match == null) return;
-    final found = match;
-    setState(() {
-      _highlightedIssueId = found.id;
-      if (!found.resultAvailable) _publishedOnly = false;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _openCheckSheet(found);
-    });
-  }
-
-  Future<void> refresh() => _load();
-
-  Future<void> _load({bool silent = false}) async {
-    if (_inFlight) return;
-    _inFlight = true;
-    try {
-      if (!silent && mounted) {
-        setState(() {
-          _loading = true;
-          _error = null;
-        });
-      }
-      final session = await _service.fetchGuestIssues();
-      if (!mounted) return;
-      setState(() {
-        _session = session;
-        _loading = false;
-        _error = null;
-      });
-      _maybeOpenPendingIssue();
-    } catch (e) {
-      if (!mounted) return;
-      if (silent && _session != null) return;
-      final message = e is IpoApiException || e is WafChallengeException
-          ? e.toString()
-          : 'Could not load published issues. Check your connection and retry.';
-      setState(() {
-        _loading = false;
-        _error = message;
-      });
-    } finally {
-      _inFlight = false;
-    }
-  }
-
-  Future<void> _openCheckSheet(GuestIssue issue) async {
-    final session = _session;
-    HapticFeedback.selectionClick();
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _GuestCheckSheet(
-        issue: issue,
-        service: _service,
-        initialCaptchaIdentifier: session?.captchaIdentifier ?? '',
-        initialCaptchaData: session?.captchaData,
-      ),
-    );
-    if (mounted) await _load(silent: true);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AppSpinner(size: 28),
-            const SizedBox(height: 12),
-            Text(
-              'Loading published issues...',
-              style: TextStyle(fontSize: 13, color: context.appInkMuted),
-            ),
-          ],
-        ),
-      );
-    }
-    if (_error != null && _session == null) {
-      return EmptyState(
-        icon: Icons.wifi_off_rounded,
-        title: 'Could not load issues',
-        subtitle: _error,
-        action: ElevatedButton(
-          onPressed: refresh,
-          child: const Text('Retry'),
-        ),
-      );
-    }
-    final all = _session?.issues ?? const <GuestIssue>[];
-    if (all.isEmpty) {
-      return EmptyState(
-        icon: Icons.hourglass_empty_rounded,
-        title: 'No issues published',
-        subtitle:
-            'Published IPO/FPO results from CDSC will appear here for '
-            'manual BOID checks.',
-        action: OutlinedButton.icon(
-          onPressed: refresh,
-          icon: const Icon(Icons.refresh_rounded, size: 18),
-          label: const Text('Refresh'),
-        ),
-      );
-    }
-
-    final published = all.where((i) => i.resultAvailable).toList();
-    final showAll = !_publishedOnly || published.isEmpty;
-    final visible = (showAll ? all : published).toList()
-      ..sort((a, b) {
-        if (a.resultAvailable != b.resultAvailable) {
-          return a.resultAvailable ? -1 : 1;
-        }
-        return a.name.compareTo(b.name);
-      });
-    final canToggle = published.isNotEmpty && published.length != all.length;
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const NoticeBanner(
-            icon: Icons.verified_user_outlined,
-            title: 'Manual BOID check',
-            message:
-                'Enter your BOID and type the CAPTCHA manually. No saved '
-                'MeroShare credentials are used here, and no CAPTCHA solving '
-                'is attempted.',
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 12),
-            NoticeBanner(
-              icon: Icons.cloud_off_rounded,
-              color: context.appWarning,
-              background: context.appWarningLight,
-              title: 'Refresh failed',
-              message: _error!,
-              action: TextButton(
-                onPressed: refresh,
-                child: const Text('Retry'),
-              ),
-            ),
-          ],
-          const SizedBox(height: 18),
-          SectionHeader(
-            title: 'Published Issues',
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (canToggle)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      setState(() => _publishedOnly = !_publishedOnly);
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 4,
-                      ),
-                      child: Text(
-                        _publishedOnly
-                            ? 'Show all (${all.length})'
-                            : 'Published (${published.length})',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: context.appAccent,
-                        ),
-                      ),
-                    ),
-                  ),
-                IconButton(
-                  tooltip: 'Refresh issues',
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(
-                    minWidth: 32,
-                    minHeight: 32,
-                  ),
-                  padding: EdgeInsets.zero,
-                  onPressed: refresh,
-                  icon: Icon(
-                    Icons.refresh_rounded,
-                    size: 18,
-                    color: context.appInkMuted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          ...visible.map(
-            (issue) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _GuestIssueCard(
-                issue: issue,
-                highlighted: _highlightedIssueId == issue.id,
-                onTap: () => _openCheckSheet(issue),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Center(
-            child: Text(
-              'Tap an issue to open the manual CAPTCHA check sheet.',
-              style: TextStyle(fontSize: 11, color: context.appInkMuted),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _GuestIssueCard extends StatelessWidget {
-  final GuestIssue issue;
-  final bool highlighted;
-  final VoidCallback onTap;
-  const _GuestIssueCard({
-    required this.issue,
-    this.highlighted = false,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: highlighted
-          ? BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: context.appAccent, width: 1.5),
-            )
-          : null,
-      child: SurfaceCard(
-      onTap: onTap,
-      padding: const EdgeInsets.all(13),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: context.appAccentLight,
-              borderRadius: BorderRadius.circular(11),
-            ),
-            child: Icon(
-              Icons.receipt_long_rounded,
-              size: 18,
-              color: context.appAccent,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  issue.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    height: 1.25,
-                    color: context.appInk,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        issue.scrip.isNotEmpty
-                            ? issue.scrip
-                            : 'Issue ${issue.id}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.3,
-                          fontFamily: 'monospace',
-                          color: context.appInkMuted,
-                        ),
-                      ),
-                    ),
-                    if (issue.resultAvailable) ...[
-                      const SizedBox(width: 8),
-                      TagChip(
-                        label: 'Published',
-                        color: context.appSuccess,
-                        bgColor: context.appSuccessLight,
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Icon(
-            Icons.chevron_right_rounded,
-            size: 20,
-            color: context.appInkLight,
-          ),
-        ],
-      ),
-      ),
-    );
-  }
-}
-
-// ── Tier 2: Manual CAPTCHA check sheet ───────────────────────────────────────
-
-class _GuestCheckSheet extends StatefulWidget {
-  final GuestIssue issue;
-  final IpoResultService service;
-  final String initialCaptchaIdentifier;
-  final String? initialCaptchaData;
-
-  const _GuestCheckSheet({
-    required this.issue,
-    required this.service,
-    required this.initialCaptchaIdentifier,
-    required this.initialCaptchaData,
-  });
-
-  @override
-  State<_GuestCheckSheet> createState() => _GuestCheckSheetState();
-}
-
-class _GuestCheckSheetState extends State<_GuestCheckSheet> {
-  final TextEditingController _boidController = TextEditingController();
-  final TextEditingController _captchaController = TextEditingController();
-
-  late String _captchaIdentifier;
-  String? _captchaData;
-  bool _reloadingCaptcha = false;
-  bool _submitting = false;
-  String? _formError;
-  String? _reloadError;
-  String? _submitError;
-  GuestResult? _result;
-
-  @override
-  void initState() {
-    super.initState();
-    _captchaIdentifier = widget.initialCaptchaIdentifier;
-    _captchaData = widget.initialCaptchaData;
-    if (_captchaData == null || _captchaData!.trim().isEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _reloadCaptcha();
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _boidController.dispose();
-    _captchaController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _reloadCaptcha({bool silent = false}) async {
-    if (_reloadingCaptcha) return;
-    setState(() {
-      _reloadingCaptcha = true;
-      if (!silent) _reloadError = null;
-    });
-    try {
-      final fresh = await widget.service.reloadCaptcha(
-        captchaIdentifier: _captchaIdentifier,
-      );
-      if (!mounted) return;
-      setState(() {
-        _reloadingCaptcha = false;
-        _reloadError = null;
-        if (fresh.captchaIdentifier.isNotEmpty) {
-          _captchaIdentifier = fresh.captchaIdentifier;
-        }
-        if (fresh.captchaData != null &&
-            fresh.captchaData!.trim().isNotEmpty) {
-          _captchaData = fresh.captchaData;
-        }
-        _captchaController.clear();
-      });
-    } catch (e) {
-      if (!mounted) return;
-      final message = e is IpoApiException || e is WafChallengeException
-          ? e.toString()
-          : 'Could not load a fresh CAPTCHA. Please retry.';
-      setState(() {
-        _reloadingCaptcha = false;
-        if (!silent) _reloadError = message;
-      });
-    }
-  }
-
-  Future<void> _submit() async {
-    if (_submitting) return;
-    final boid = _boidController.text.replaceAll(RegExp(r'\s+'), '').trim();
-    final captcha = _captchaController.text.trim();
-    String? validation;
-    if (boid.isEmpty) {
-      validation = 'Enter your BOID.';
-    } else if (!RegExp(r'^\d{8,24}$').hasMatch(boid)) {
-      validation = 'BOID must be 8 to 24 digits.';
-    } else if (captcha.isEmpty) {
-      validation = 'Enter the CAPTCHA shown in the image.';
-    }
-    if (validation != null) {
-      setState(() {
-        _formError = validation;
-        _submitError = null;
-      });
-      return;
-    }
-
-    FocusScope.of(context).unfocus();
-    HapticFeedback.selectionClick();
-    setState(() {
-      _submitting = true;
-      _formError = null;
-      _submitError = null;
-      _result = null;
-    });
-
-    try {
-      final result = await widget.service.checkGuestResult(
-        companyShareId: widget.issue.id,
-        boid: boid,
-        userCaptcha: captcha,
-        captchaIdentifier: _captchaIdentifier,
-      );
-      if (!mounted) return;
-      setState(() {
-        _result = result;
-        _submitting = false;
-      });
-      if (result.isAllotted == true) {
-        HapticFeedback.heavyImpact();
-      } else {
-        HapticFeedback.lightImpact();
-      }
-      final message =
-          (result.message ?? result.rawMessage ?? '').toLowerCase();
-      if (result.isAllotted == null && message.contains('captcha')) {
-        await _reloadCaptcha(silent: true);
-      }
-    } catch (e) {
-      if (!mounted) return;
-      final message = e is IpoApiException || e is WafChallengeException
-          ? e.toString()
-          : 'Could not check result right now. Please retry.';
-      setState(() {
-        _submitting = false;
-        _submitError = message;
-      });
-      HapticFeedback.lightImpact();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final mutedStyle = TextStyle(
-      fontSize: 12,
-      fontWeight: FontWeight.w700,
-      color: context.appInkMuted,
-      letterSpacing: 0.2,
-    );
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.92,
-        ),
-        decoration: BoxDecoration(
-          color: context.appSurface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const BottomSheetHandle(),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'BOID Guest Result Check',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: context.appInk,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Close',
-                      onPressed: _submitting
-                          ? null
-                          : () => Navigator.of(context).pop(),
-                      icon: Icon(
-                        Icons.close_rounded,
-                        size: 20,
-                        color: context.appInkMuted,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: context.appSurfaceAlt,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: context.appBorder),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: context.appAccentLight,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(
-                          Icons.receipt_long_rounded,
-                          size: 18,
-                          color: context.appAccent,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.issue.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                height: 1.25,
-                                color: context.appInk,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              widget.issue.scrip.isEmpty
-                                  ? 'Issue ${widget.issue.id}'
-                                  : '${widget.issue.scrip} · ID ${widget.issue.id}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: context.appInkMuted,
-                                fontFamily: 'monospace',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text('BOID', style: mutedStyle),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _boidController,
-                  enabled: !_submitting,
-                  keyboardType: TextInputType.number,
-                  textInputAction: TextInputAction.next,
-                  maxLength: 24,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(24),
-                  ],
-                  decoration: const InputDecoration(
-                    hintText: 'Enter BOID',
-                    helperText:
-                        'Enter BOID as printed on your MeroShare / DEMAT',
-                    counterText: '',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Text('CAPTCHA', style: mutedStyle),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: _submitting || _reloadingCaptcha
-                          ? null
-                          : _reloadCaptcha,
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      icon: const Icon(Icons.refresh_rounded, size: 15),
-                      label: const Text('Reload'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: _buildCaptchaPreview(context)),
-                    const SizedBox(width: 8),
-                    Container(
-                      width: 48,
-                      height: 76,
-                      decoration: BoxDecoration(
-                        color: context.appSurfaceAlt,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: context.appBorder),
-                      ),
-                      child: IconButton(
-                        tooltip: 'Reload CAPTCHA',
-                        onPressed: _submitting || _reloadingCaptcha
-                            ? null
-                            : _reloadCaptcha,
-                        icon: _reloadingCaptcha
-                            ? const AppSpinner(size: 18)
-                            : Icon(
-                                Icons.refresh_rounded,
-                                size: 20,
-                                color: context.appAccent,
-                              ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (_reloadError != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    _reloadError!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: context.appError,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _captchaController,
-                  enabled: !_submitting,
-                  textInputAction: TextInputAction.done,
-                  maxLength: 20,
-                  onSubmitted: (_) => _submit(),
-                  decoration: const InputDecoration(
-                    hintText: 'Type the CAPTCHA shown above',
-                    counterText: '',
-                  ),
-                ),
-                if (_formError != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    _formError!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: context.appError,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-                if (_submitError != null) ...[
-                  const SizedBox(height: 14),
-                  NoticeBanner(
-                    icon: Icons.error_outline_rounded,
-                    color: context.appError,
-                    background: context.appErrorLight,
-                    title: 'Check failed',
-                    message: _submitError!,
-                  ),
-                ],
-                if (_result != null) ...[
-                  const SizedBox(height: 14),
-                  _GuestResultCard(result: _result!),
-                ],
-                const SizedBox(height: 18),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _submitting || _reloadingCaptcha
-                        ? null
-                        : _submit,
-                    style: ElevatedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(50),
-                      disabledBackgroundColor: context.appSurfaceAlt,
-                      disabledForegroundColor: context.appInkMuted,
-                    ),
-                    child: _submitting
-                        ? Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              AppSpinner(
-                                size: 16,
-                                color: context.appInkMuted,
-                              ),
-                              const SizedBox(width: 10),
-                              const Text('Checking...'),
-                            ],
-                          )
-                        : const Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.fact_check_outlined, size: 18),
-                              SizedBox(width: 8),
-                              Text('Check Result'),
-                            ],
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Center(
-                  child: Text(
-                    'Your BOID and CAPTCHA are sent only to CDSC\'s public '
-                    'result portal.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: context.appInkMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCaptchaPreview(BuildContext context) {
-    final bytes = decodeCaptchaImage(_captchaData);
-    Widget child;
-    if (bytes != null) {
-      child = Image.memory(
-        bytes,
-        key: ValueKey(_captchaData),
-        fit: BoxFit.contain,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => _captchaFallback(
-          'Could not display CAPTCHA',
-        ),
-      );
-    } else if (_reloadingCaptcha) {
-      child = const Center(child: AppSpinner(size: 20));
-    } else {
-      child = _captchaFallback(
-        _captchaData != null && _captchaData!.trim().isNotEmpty
-            ? 'CAPTCHA image unavailable'
-            : 'Tap reload to load a CAPTCHA',
-      );
-    }
-    return Container(
-      height: 76,
-      width: double.infinity,
-      padding: const EdgeInsets.all(8),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: context.appBorder),
-      ),
-      child: child,
-    );
-  }
-
-  Widget _captchaFallback(String message) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        const Icon(
-          Icons.image_not_supported_outlined,
-          size: 18,
-          color: Color(0xFF77746C),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          message,
-          textAlign: TextAlign.center,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 10.5,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFF77746C),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _GuestResultCard extends StatelessWidget {
-  final GuestResult result;
-  const _GuestResultCard({required this.result});
-
-  @override
-  Widget build(BuildContext context) {
-    final msg = result.displayMessage;
-    final meaningfulMsg = msg != null &&
-            msg.isNotEmpty &&
-            !const {'success', 'ok', 'true', 'false'}.contains(msg.toLowerCase())
-        ? msg
-        : null;
-    final bool? allotted = result.isAllotted;
-    Color fg;
-    Color bg;
-    IconData icon;
-    String title;
-    String subtitle;
-
-    if (allotted == true) {
-      fg = context.appSuccess;
-      bg = context.appSuccessLight;
-      icon = Icons.check_circle_rounded;
-      title = 'Allotted';
-      final kitta = result.allottedKitta;
-      subtitle = kitta != null && kitta > 0
-          ? '$kitta shares allotted'
-          : 'Your application was allotted';
-    } else if (allotted == false) {
-      fg = context.appInkMuted;
-      bg = context.appSurfaceAlt;
-      icon = Icons.cancel_outlined;
-      title = 'Not allotted';
-      subtitle = meaningfulMsg ?? 'No shares were allotted to this BOID.';
-    } else {
-      final errorish = meaningfulMsg != null &&
-          RegExp(
-            r'captcha|invalid|incorrect|wrong|expired|match',
-            caseSensitive: false,
-          ).hasMatch(meaningfulMsg);
-      fg = errorish ? context.appError : context.appWarning;
-      bg = errorish ? context.appErrorLight : context.appWarningLight;
-      icon = Icons.error_outline_rounded;
-      title = errorish ? 'Check not completed' : 'Status unavailable';
-      subtitle = meaningfulMsg ??
-          'Could not determine the allotment status. Verify your BOID and '
-              'CAPTCHA, then try again.';
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: fg.withValues(alpha: 0.25)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 22, color: fg),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: fg,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.35,
-                    fontWeight: FontWeight.w500,
-                    color: fg,
-                  ),
-                ),
-                if (meaningfulMsg != null && allotted == true) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    meaningfulMsg,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: context.appInkMuted,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

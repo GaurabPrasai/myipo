@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account.dart';
 import '../models/apply_journal.dart';
 import '../models/calendar_event.dart';
+import '../models/guest_boid.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
 
@@ -39,17 +40,21 @@ class StorageService extends ChangeNotifier {
   static const _paymentMethodKey = 'preferred_payment';
 
   static const _secretKeyPrefix = 'myipo_account_secret_';
+  static const _guestBoidsKey = 'myipo_guest_boids_v1';
   static const _applyJournalKey = 'myipo_apply_journal';
 
   static StorageService? _instance;
   late SharedPreferences _prefs;
   late FlutterSecureStorage _secure;
   List<Account> _accounts = [];
+  List<GuestBoid> _guestBoids = [];
   int _accountsRevision = 0;
+  int _guestBoidsRevision = 0;
   int _tradesRevision = 0;
   int _dataResetEpoch = 0;
 
   int get accountsRevision => _accountsRevision;
+  int get guestBoidsRevision => _guestBoidsRevision;
   int get tradesRevision => _tradesRevision;
   int get dataResetEpoch => _dataResetEpoch;
 
@@ -61,6 +66,7 @@ class StorageService extends ChangeNotifier {
       _instance!._prefs = await SharedPreferences.getInstance();
       _instance!._secure = const FlutterSecureStorage();
       await _instance!._loadAccounts();
+      await _instance!._loadGuestBoids();
     }
     return _instance!;
   }
@@ -75,6 +81,7 @@ class StorageService extends ChangeNotifier {
     service._prefs = prefs;
     service._secure = secure;
     await service._loadAccounts();
+    await service._loadGuestBoids();
     return service;
   }
 
@@ -217,6 +224,76 @@ class StorageService extends ChangeNotifier {
     _accounts = List<Account>.of(ordered);
     await _persistAccounts();
     _accountsRevision++;
+    notifyListeners();
+  }
+
+  // ── Guest BOIDs (encrypted local storage only) ────────────────────────────
+
+  Future<void> _loadGuestBoids() async {
+    try {
+      final raw = await _secure.read(key: _guestBoidsKey);
+      if (raw == null || raw.isEmpty) {
+        _guestBoids = [];
+        return;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        _guestBoids = [];
+        return;
+      }
+      _guestBoids = decoded
+          .whereType<Map>()
+          .map((e) => GuestBoid.fromJson(Map<String, dynamic>.from(e)))
+          .where((g) => g.id.isNotEmpty && g.boid.isNotEmpty)
+          .toList();
+    } catch (_) {
+      _guestBoids = [];
+    }
+  }
+
+  List<GuestBoid> getGuestBoids() => List<GuestBoid>.unmodifiable(_guestBoids);
+
+  Future<void> saveGuestBoid(GuestBoid item) async {
+    final next = List<GuestBoid>.of(_guestBoids);
+    final idx = next.indexWhere((g) => g.id == item.id || g.boid == item.boid);
+    if (idx >= 0) {
+      next[idx] = item;
+    } else {
+      next.add(item);
+    }
+    try {
+      await _secure.write(
+        key: _guestBoidsKey,
+        value: jsonEncode(next.map((g) => g.toJson()).toList()),
+      );
+    } catch (_) {
+      throw const SecureStorageException(
+        'Could not save BOID securely on this device. Please try again.',
+      );
+    }
+    _guestBoids = next;
+    _guestBoidsRevision++;
+    notifyListeners();
+  }
+
+  Future<void> deleteGuestBoid(String id) async {
+    final next = _guestBoids.where((g) => g.id != id).toList();
+    try {
+      if (next.isEmpty) {
+        await _secure.delete(key: _guestBoidsKey);
+      } else {
+        await _secure.write(
+          key: _guestBoidsKey,
+          value: jsonEncode(next.map((g) => g.toJson()).toList()),
+        );
+      }
+    } catch (_) {
+      throw const SecureStorageException(
+        'Could not update saved BOIDs securely on this device. Please try again.',
+      );
+    }
+    _guestBoids = next;
+    _guestBoidsRevision++;
     notifyListeners();
   }
 
@@ -439,10 +516,15 @@ class StorageService extends ChangeNotifier {
     for (final a in _accounts) {
       await _deleteSecret(a.id);
     }
+    try {
+      await _secure.delete(key: _guestBoidsKey);
+    } catch (_) {}
     await clearApplyJournal();
     _accounts = [];
+    _guestBoids = [];
     await _prefs.clear();
     _accountsRevision++;
+    _guestBoidsRevision++;
     _tradesRevision++;
     _dataResetEpoch++;
     notifyListeners();

@@ -1,6 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:myipo/models/account.dart';
+import 'package:myipo/models/guest_boid.dart';
 import 'package:myipo/models/portfolio.dart';
 import 'package:myipo/services/storage_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -107,5 +108,66 @@ void main() {
     expect(prefs.getStringList('nepse_accounts'), isNull);
     expect(storage.accountsRevision, 0);
     expect(notifications, 0);
+  });
+
+  test('saveGuestBoid stores encrypted only, reloads, deletes, and clears on clearAll', () async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    const secure = FlutterSecureStorage();
+    final storage = await StorageService.createForTesting(
+      prefs: prefs,
+      secure: secure,
+    );
+
+    const testBoid = '1301120000000001';
+    await storage.saveGuestBoid(
+      const GuestBoid(id: 'g-1', label: 'Test BOID', boid: testBoid),
+    );
+    expect(storage.guestBoidsRevision, 1);
+    expect(storage.getGuestBoids(), hasLength(1));
+    expect(storage.getGuestBoids().first.maskedBoid, '1301••••0001');
+
+    // Never persisted in plaintext SharedPreferences.
+    for (final key in prefs.getKeys()) {
+      expect(prefs.get(key).toString(), isNot(contains(testBoid)));
+    }
+
+    // Survives reload in a fresh StorageService instance.
+    final reloaded = await StorageService.createForTesting(
+      prefs: prefs,
+      secure: secure,
+    );
+    expect(reloaded.getGuestBoids(), hasLength(1));
+    expect(reloaded.getGuestBoids().first.boid, testBoid);
+
+    await storage.deleteGuestBoid('g-1');
+    expect(storage.getGuestBoids(), isEmpty);
+    expect(storage.guestBoidsRevision, 2);
+
+    await storage.saveGuestBoid(
+      const GuestBoid(id: 'g-2', label: 'Family', boid: '1301120000000002'),
+    );
+    await storage.clearAll();
+    expect(storage.getGuestBoids(), isEmpty);
+    expect(await secure.read(key: 'myipo_guest_boids_v1'), isNull);
+  });
+
+  test('saveGuestBoid throws SecureStorageException without mutating memory on failure', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final storage = await StorageService.createForTesting(
+      prefs: prefs,
+      secure: const _FailingSecureStorage(),
+    );
+
+    await expectLater(
+      () => storage.saveGuestBoid(
+        const GuestBoid(id: 'g-1', label: 'Fail Test', boid: '1301120000000001'),
+      ),
+      throwsA(isA<SecureStorageException>()),
+    );
+    expect(storage.getGuestBoids(), isEmpty);
+    expect(storage.guestBoidsRevision, 0);
   });
 }

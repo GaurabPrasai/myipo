@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -122,6 +123,76 @@ void main() {
       // Both the table and the result summary sheet show the outcomes.
       expect(find.text('10 shares'), findsAtLeastNWidgets(1));
       expect(find.text('Not applied'), findsAtLeastNWidgets(1));
+    },
+  );
+
+  testWidgets(
+    'BOID Guest tab renders saved BOIDs bar masked, adds BOID, copies, and embeds portal slot',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = await StorageService.createForTesting(
+        prefs: prefs,
+        secure: const FlutterSecureStorage(),
+      );
+
+      String? copiedText;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            final args = call.arguments as Map<dynamic, dynamic>?;
+            copiedText = args?['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: BulkResultScreen(
+            storage: storage,
+            guestWebViewBuilder: (_) => const Center(
+              child: Text('MOCK_CDSC_PORTAL'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('BOID Guest'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('MOCK_CDSC_PORTAL'), findsOneWidget);
+      expect(find.text('Save BOID'), findsOneWidget);
+
+      // Open Save BOID sheet and add a synthetic test BOID.
+      await tester.tap(find.text('Save BOID'));
+      await tester.pumpAndSettle();
+
+      const testBoid = '1301120000000001';
+      await tester.enterText(find.byType(TextField).at(0), 'Test BOID');
+      await tester.enterText(find.byType(TextField).at(1), testBoid);
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save BOID'));
+      await tester.pumpAndSettle();
+
+      // Chip displays masked BOID only — never the full 16 digits.
+      expect(find.text('Test BOID'), findsOneWidget);
+      expect(find.text('1301••••0001'), findsOneWidget);
+      expect(find.text(testBoid), findsNothing);
+
+      // Tapping the chip copies the full 16-digit BOID.
+      await tester.tap(find.text('Test BOID'));
+      await tester.pumpAndSettle();
+      expect(copiedText, testBoid);
     },
   );
 }

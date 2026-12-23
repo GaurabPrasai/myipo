@@ -31,3 +31,6 @@
 -keep class com.google.firebase.messaging.** { *; }
 -keep class com.google.firebase.components.** { *; }
 -dontwarn com.google.firebase.iid.**
+
+# webview_flutter Android bridge
+-keep class io.flutter.plugins.webviewflutter.** { *; }
