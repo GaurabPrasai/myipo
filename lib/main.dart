@@ -63,7 +63,7 @@ class NepseIpoApp extends StatelessWidget {
       selector: (_, notifier) => notifier.mode,
       builder: (context, themeMode, _) {
         return MaterialApp(
-          title: 'myipo',
+          title: 'myIpo',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,
           darkTheme: AppTheme.dark,
@@ -208,7 +208,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
       final ok = authenticator != null
           ? await authenticator()
           : await _auth.authenticate(
-              localizedReason: 'Unlock myipo',
+              localizedReason: 'Unlock myIpo',
               options: const AuthenticationOptions(
                 biometricOnly: false,
                 stickyAuth: true,
@@ -350,24 +350,29 @@ class _MainShellState extends State<MainShell> {
   final ValueNotifier<ResultTabRequest?> _resultTabRequest =
       ValueNotifier<ResultTabRequest?>(null);
 
-  late final List<Widget> _screens = [
-    DashboardScreen(
+  // Lazy-mount non-active tabs on first visit so cold start builds Overview only.
+  final List<Widget?> _tabs = List<Widget?>.filled(5, null);
+
+  Widget _buildTab(int i) => switch (i) {
+    0 => DashboardScreen(
       storage: widget.storage,
       onNavigate: _setIndex,
       onOpenIpo: _openIpoForApply,
       onOpenResult: _openResultFromDashboard,
     ),
-    BulkApplyScreen(
+    1 => BulkApplyScreen(
       storage: widget.storage,
       prefillIpo: _applyIpoRequest,
     ),
-    BulkResultScreen(
+    2 => BulkResultScreen(
       storage: widget.storage,
       tabRequest: _resultTabRequest,
     ),
-    AccountsScreen(storage: widget.storage),
-    SettingsScreen(storage: widget.storage),
-  ];
+    3 => AccountsScreen(storage: widget.storage),
+    _ => SettingsScreen(storage: widget.storage),
+  };
+
+  Widget _ensureTab(int i) => _tabs[i] ??= _buildTab(i);
 
   void _openIpoForApply(Ipo ipo) {
     _applyIpoRequest.value = ipo;
@@ -422,6 +427,7 @@ class _MainShellState extends State<MainShell> {
   @override
   void initState() {
     super.initState();
+    _ensureTab(0);
     PushService.instance.initialize(onDeepLink: _handlePushDeepLink);
   }
 
@@ -436,14 +442,23 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(index: _index, children: _screens),
+      body: IndexedStack(
+        index: _index,
+        children: List<Widget>.generate(
+          5,
+          (i) => _tabs[i] ?? const SizedBox.shrink(),
+        ),
+      ),
       bottomNavigationBar: _BottomNav(current: _index, onTap: _setIndex),
     );
   }
 
   void _setIndex(int i) {
     HapticFeedback.selectionClick();
-    setState(() => _index = i);
+    setState(() {
+      _ensureTab(i);
+      _index = i;
+    });
   }
 }
 

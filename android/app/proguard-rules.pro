@@ -1,30 +1,33 @@
-# Flutter embedding & plugin bridge
--keep class io.flutter.app.** { *; }
--keep class io.flutter.plugin.** { *; }
--keep class io.flutter.util.** { *; }
--keep class io.flutter.view.** { *; }
--keep class io.flutter.** { *; }
--keep class io.flutter.plugins.** { *; }
+# Targeted Flutter embedding & engine keep rules (avoids overly broad io.flutter.**)
+-keep class io.flutter.embedding.android.FlutterFragmentActivity { *; }
+-keep class io.flutter.embedding.engine.FlutterJNI { *; }
+-keep class io.flutter.embedding.engine.plugins.** { *; }
+-keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
+-keep class io.flutter.view.FlutterCallbackInformation { *; }
+-keep class io.flutter.app.FlutterApplication { *; }
+-keep class io.flutter.plugin.common.** { *; }
 
-# Flutter references optional Play Store deferred-components classes not used by myipo
+# Flutter references optional Play Store deferred-components classes not used by myIpo
 -dontwarn com.google.android.play.core.**
 
-# flutter_secure_storage & Google Tink crypto
+# flutter_secure_storage & Tink crypto (targeted to key managers / plugin bridge)
 -keep class com.it_nomads.fluttersecurestorage.** { *; }
--keep class com.google.crypto.tink.** { *; }
+-keep class com.google.crypto.tink.shaded.protobuf.** { *; }
+-keepclassmembers class * extends com.google.crypto.tink.shaded.protobuf.GeneratedMessageLite {
+    <fields>;
+}
 -dontwarn com.google.crypto.tink.**
 
 # local_auth & AndroidX Biometric
 -keep class io.flutter.plugins.localauth.** { *; }
--keep class androidx.biometric.** { *; }
+-keep class androidx.biometric.BiometricPrompt$* { *; }
 -dontwarn androidx.biometric.**
 
-# flutter_local_notifications (reflection for scheduled notifications / Gson models)
+# flutter_local_notifications (reflection for scheduled notification models)
 -keep class com.dexterous.flutterlocalnotifications.** { *; }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
 # Firebase Cloud Messaging
 -keep class com.google.firebase.messaging.** { *; }
--keep class com.google.firebase.iid.** { *; }
 -keep class com.google.firebase.components.** { *; }
 -dontwarn com.google.firebase.iid.**

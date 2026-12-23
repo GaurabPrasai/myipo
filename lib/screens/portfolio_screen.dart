@@ -8,6 +8,9 @@ import '../theme/app_theme.dart';
 import '../utils/portfolio_math.dart';
 import '../widgets/shared_widgets.dart';
 
+final NumberFormat _portfolioIntFmt = NumberFormat('#,##0', 'en_US');
+final DateFormat _portfolioDateFmt = DateFormat('MMM d, yyyy');
+
 class PortfolioScreen extends StatefulWidget {
   final StorageService storage;
   const PortfolioScreen({super.key, required this.storage});
@@ -88,7 +91,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat('#,##0', 'en_US');
+    final fmt = _portfolioIntFmt;
     final summary = summarizePortfolio(_trades);
     final holdings = summary.totalTradeCount - summary.soldTradeCount;
     final hasSold = summary.soldTradeCount > 0;
@@ -429,8 +432,8 @@ class _TradeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat('#,##0', 'en_US');
-    final dateFmt = DateFormat('MMM d, yyyy');
+    final fmt = _portfolioIntFmt;
+    final dateFmt = _portfolioDateFmt;
     final rev = trade.revenue;
     final returnPct = trade.returnPct;
     final isPos = (rev ?? 0) >= 0;

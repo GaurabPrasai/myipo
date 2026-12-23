@@ -14,6 +14,8 @@ import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/shared_widgets.dart';
 
+final DateFormat _resultDateFmt = DateFormat('MMM d, yyyy');
+
 /// Cross-tab navigation request sent from Dashboard into [BulkResultScreen].
 class ResultTabRequest {
   final int tabIndex;
@@ -1667,7 +1669,7 @@ class _IpoResultSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = DateFormat('MMM d, yyyy');
+    final fmt = _resultDateFmt;
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
