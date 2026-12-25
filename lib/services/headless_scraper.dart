@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'dart:convert';
 import 'dart:async';
 
 class HeadlessScraper {
   static HeadlessScraper? _instance;
+  @visibleForTesting
+  static set instance(HeadlessScraper value) => _instance = value;
   static HeadlessScraper get instance => _instance ??= HeadlessScraper._();
   HeadlessScraper._();
 

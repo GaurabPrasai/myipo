@@ -61,12 +61,15 @@ class Ipo {
       };
 }
 
+/// What a result check told us about one account.
+enum IpoOutcome { allotted, notAllotted, didNotApply, pending, checkFailed }
+
 class IpoResult {
   final String accountId;
   final String ipoId;
   final bool isAllotted;
   final int? allottedShares;
-  final String status; // 'allotted', 'not_allotted', 'pending'
+  final String status; // 'allotted', 'not_allotted', 'not_applied', 'pending', 'error'
 
   const IpoResult({
     required this.accountId,
@@ -75,6 +78,16 @@ class IpoResult {
     this.allottedShares,
     required this.status,
   });
+
+  /// Anything we don't recognise counts as a failed check, so an account is
+  /// only ever reported as not allotted when the check actually said so.
+  IpoOutcome get outcome => switch (status) {
+        'allotted' => IpoOutcome.allotted,
+        'not_allotted' => IpoOutcome.notAllotted,
+        'not_applied' => IpoOutcome.didNotApply,
+        'pending' => IpoOutcome.pending,
+        _ => IpoOutcome.checkFailed,
+      };
 
   factory IpoResult.fromJson(Map<String, dynamic> json) => IpoResult(
         accountId: json['accountId'] as String,
