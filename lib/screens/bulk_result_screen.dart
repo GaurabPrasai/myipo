@@ -442,29 +442,20 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     for (var i = 0; i < accounts.length; i++) {
       final account = accounts[i];
       final cachedFormId = _formIdsByAccount[account.id]?[ipo.id];
-      final IpoResult result;
-      var skippedNetwork = false;
-      if (cachedFormId == null && _loadedFormIdsAccounts.contains(account.id)) {
-        skippedNetwork = true;
-        result = IpoResult(
-          accountId: account.id,
-          ipoId: ipo.id,
-          isAllotted: false,
-          status: 'not_applied',
-        );
-      } else {
-        result = await _api.checkResult(
-          account: account,
-          ipo: ipo,
-          applicantFormId: cachedFormId,
-        );
-      }
+      final skipActiveSearch =
+          cachedFormId == null && _loadedFormIdsAccounts.contains(account.id);
+      final result = await _api.checkResult(
+        account: account,
+        ipo: ipo,
+        applicantFormId: cachedFormId,
+        skipActiveSearch: skipActiveSearch,
+      );
       if (!mounted) return;
       setState(() {
         _results[account.id] = result;
         _doneCount++;
       });
-      if (!skippedNetwork && i < accounts.length - 1) {
+      if (i < accounts.length - 1) {
         final delay = widget.tier1Delay ??
             Duration(milliseconds: 600 + rng.nextInt(300));
         if (delay > Duration.zero) {
@@ -488,6 +479,8 @@ class _BulkResultScreenState extends State<BulkResultScreen>
       _results.values.where((r) => r.isAllotted).length;
   int get _notAllottedCount =>
       _results.values.where((r) => r.status == 'not_allotted').length;
+  int get _pendingResultCount =>
+      _results.values.where((r) => r.isPending).length;
   int get _notAppliedCount =>
       _results.values.where((r) => r.notApplied).length;
   int get _errorCount => _results.values.where((r) => r.hasError).length;
@@ -591,6 +584,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
         accounts: accounts,
         allotted: _allottedCount,
         notAllotted: _notAllottedCount,
+        pendingResults: _pendingResultCount,
         notApplied: _notAppliedCount,
         errors: _errorCount,
         totalShares: _totalShares,
@@ -842,6 +836,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
                   _ResultSummaryCard(
                     allotted: _allottedCount,
                     notAllotted: _notAllottedCount,
+                    pendingResults: _pendingResultCount,
                     notApplied: _notAppliedCount,
                     errors: _errorCount,
                     totalShares: _totalShares,
@@ -1042,11 +1037,10 @@ class _ResultRow extends StatelessWidget {
       statusWidget = _ResultBadge(result: result!);
     }
 
-    final errorMessage = result != null &&
-            result!.hasError &&
-            (result!.message?.trim().isNotEmpty ?? false)
-        ? result!.message!.trim()
-        : null;
+    final errorMessage =
+        result != null && (result!.message?.trim().isNotEmpty ?? false)
+            ? result!.message!.trim()
+            : null;
 
     return Material(
       color: rowBg,
@@ -1124,9 +1118,13 @@ class _ResultRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Icon(
-                        Icons.error_outline_rounded,
+                        result!.hasError
+                            ? Icons.error_outline_rounded
+                            : Icons.info_outline_rounded,
                         size: 13,
-                        color: context.appError,
+                        color: result!.hasError
+                            ? context.appError
+                            : context.appInkMuted,
                       ),
                       const SizedBox(width: 5),
                       Expanded(
@@ -1137,7 +1135,9 @@ class _ResultRow extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 11,
                             height: 1.3,
-                            color: context.appError,
+                            color: result!.hasError
+                                ? context.appError
+                                : context.appInkMuted,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
@@ -1181,6 +1181,13 @@ class _ResultBadge extends StatelessWidget {
         icon: Icons.check_circle_rounded,
       );
     }
+    if (result.isPending) {
+      return const StatusBadge(
+        label: 'Pending',
+        type: StatusType.neutral,
+        icon: Icons.schedule_rounded,
+      );
+    }
     return const StatusBadge(
       label: 'Not allotted',
       type: StatusType.neutral,
@@ -1193,6 +1200,7 @@ class _ResultBadge extends StatelessWidget {
 class _ResultSummaryCard extends StatelessWidget {
   final int allotted;
   final int notAllotted;
+  final int pendingResults;
   final int notApplied;
   final int errors;
   final int totalShares;
@@ -1203,6 +1211,7 @@ class _ResultSummaryCard extends StatelessWidget {
   const _ResultSummaryCard({
     required this.allotted,
     required this.notAllotted,
+    required this.pendingResults,
     required this.notApplied,
     required this.errors,
     required this.totalShares,
@@ -1266,6 +1275,14 @@ class _ResultSummaryCard extends StatelessWidget {
               ),
             ],
           ),
+          if (pendingResults > 0) ...[
+            const SizedBox(height: 10),
+            Text(
+              '$pendingResults account${pendingResults == 1 ? ' has' : 's have'} '
+              'no result yet.',
+              style: TextStyle(fontSize: 12, color: context.appInkMuted),
+            ),
+          ],
           if (notApplied > 0) ...[
             const SizedBox(height: 10),
             Text(
@@ -1359,6 +1376,7 @@ class _ResultPopup extends StatelessWidget {
   final List<Account> accounts;
   final int allotted;
   final int notAllotted;
+  final int pendingResults;
   final int notApplied;
   final int errors;
   final int totalShares;
@@ -1372,6 +1390,7 @@ class _ResultPopup extends StatelessWidget {
     required this.accounts,
     required this.allotted,
     required this.notAllotted,
+    required this.pendingResults,
     required this.notApplied,
     required this.errors,
     required this.totalShares,
@@ -1384,6 +1403,7 @@ class _ResultPopup extends StatelessWidget {
   Widget build(BuildContext context) {
     final hasAllotted = allotted > 0;
     final allErrors = results.isNotEmpty && errors == results.length;
+    final hasPending = pendingResults > 0;
     final allNotApplied =
         results.isNotEmpty && notApplied == results.length;
     final bottom = MediaQuery.of(context).padding.bottom;
@@ -1401,9 +1421,15 @@ class _ResultPopup extends StatelessWidget {
         ? 'Congratulations!'
         : allErrors
             ? 'Could not check results'
-            : allNotApplied
-                ? 'No applications found'
-                : 'No allotment this time';
+            : hasPending
+                ? (notAllotted == 0
+                    ? 'Result not out yet'
+                    : 'Some results are pending')
+                : allNotApplied
+                    ? 'No applications found'
+                    : notAllotted == 0
+                        ? 'No result found'
+                        : 'No allotment this time';
 
     final statWidgets = <Widget>[
       _ResultStat(
@@ -1416,6 +1442,12 @@ class _ResultPopup extends StatelessWidget {
         value: '$notAllotted',
         color: context.appInkMuted,
       ),
+      if (pendingResults > 0)
+        _ResultStat(
+          label: 'Pending',
+          value: '$pendingResults',
+          color: context.appWarning,
+        ),
       if (notApplied > 0)
         _ResultStat(
           label: 'Not applied',
@@ -1441,8 +1473,7 @@ class _ResultPopup extends StatelessWidget {
       final result = results[account.id];
       if (result == null) continue;
       if (rows.isNotEmpty) rows.add(const FlatDivider());
-      final errorMessage = result.hasError &&
-              (result.message?.trim().isNotEmpty ?? false)
+      final errorMessage = (result.message?.trim().isNotEmpty ?? false)
           ? result.message!.trim()
           : null;
       rows.add(
@@ -1495,7 +1526,9 @@ class _ResultPopup extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 11.5,
                       height: 1.3,
-                      color: context.appError,
+                      color: result.hasError
+                          ? context.appError
+                          : context.appInkMuted,
                     ),
                   ),
                 ),

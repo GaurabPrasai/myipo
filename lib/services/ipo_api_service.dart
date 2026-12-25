@@ -605,20 +605,22 @@ class IpoApiService {
     return records.map((r) => r.ipo).toList();
   }
 
+  static const List<Map<String, String>> _searchFilterFieldParams = [
+    {
+      'key': 'companyShare.companyIssue.companyISIN.script',
+      'alias': 'Scrip',
+    },
+    {
+      'key': 'companyShare.companyIssue.companyISIN.company.name',
+      'alias': 'Company Name',
+    },
+  ];
+
   Map<String, dynamic> _activeSearchPayload() {
     final today = _now();
     final sixMonthsAgo = DateTime(today.year, today.month - 6, today.day);
     return {
-      'filterFieldParams': [
-        {
-          'key': 'companyShare.companyIssue.companyISIN.script',
-          'alias': 'Scrip',
-        },
-        {
-          'key': 'companyShare.companyIssue.companyISIN.company.name',
-          'alias': 'Company Name',
-        },
-      ],
+      'filterFieldParams': _searchFilterFieldParams,
       'page': 1,
       'size': 50,
       'searchRoleViewConstants': 'VIEW_APPLICANT_FORM_COMPLETE',
@@ -633,6 +635,21 @@ class IpoApiService {
       ],
     };
   }
+
+  Map<String, dynamic> _migratedSearchPayload() => {
+    'filterFieldParams': _searchFilterFieldParams,
+    'page': 1,
+    'size': 200,
+    'searchRoleViewConstants': 'VIEW',
+    'filterDateParams': [
+      {
+        'key': 'appliedDate',
+        'condition': '',
+        'alias': '',
+        'value': '',
+      },
+    ],
+  };
 
   Future<List<Ipo>> _fetchIssueList({
     required Account account,
@@ -859,75 +876,205 @@ class IpoApiService {
 
   // ── Results ────────────────────────────────────────────────────────────────
 
+  static final RegExp _statusSeparatorPattern = RegExp(r'[\s_-]+');
+  static final RegExp _allottedStatusPattern = RegExp(r'^allott?ed$');
+  static final RegExp _notAllottedStatusPattern =
+      RegExp(r'^(not|un) ?allott?ed$');
+
+  static int? _parseReceivedKitta(dynamic raw) {
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    if (raw is String) {
+      final trimmed = raw.trim();
+      return int.tryParse(trimmed) ?? double.tryParse(trimmed)?.toInt();
+    }
+    return null;
+  }
+
+  static IpoResult _classifyDetail({
+    required Account account,
+    required Ipo ipo,
+    required Map<String, dynamic> detail,
+  }) {
+    final rawStatus = (detail['statusName']?.toString() ?? '').trim();
+    final normalized =
+        rawStatus.toLowerCase().replaceAll(_statusSeparatorPattern, ' ').trim();
+
+    if (_allottedStatusPattern.hasMatch(normalized)) {
+      return IpoResult(
+        accountId: account.id,
+        ipoId: ipo.id,
+        isAllotted: true,
+        allottedShares: _parseReceivedKitta(detail['receivedKitta']),
+        status: 'allotted',
+      );
+    }
+    if (_notAllottedStatusPattern.hasMatch(normalized)) {
+      return IpoResult(
+        accountId: account.id,
+        ipoId: ipo.id,
+        isAllotted: false,
+        status: 'not_allotted',
+      );
+    }
+    if (normalized.contains('reject')) {
+      return IpoResult(
+        accountId: account.id,
+        ipoId: ipo.id,
+        isAllotted: false,
+        status: 'not_allotted',
+        message: 'Application was rejected.',
+      );
+    }
+    return IpoResult(
+      accountId: account.id,
+      ipoId: ipo.id,
+      isAllotted: false,
+      status: 'pending',
+      message: rawStatus.isEmpty
+          ? 'No result in MeroShare yet.'
+          : 'No result in MeroShare yet (status: $rawStatus).',
+    );
+  }
+
   /// Checks IPO allotment for [account] in [ipo] (Tier 1 — no CAPTCHA).
   ///
   /// If [applicantFormId] is supplied from an earlier `active/search/` call,
-  /// the redundant search request is skipped.
+  /// both search requests are skipped. Set [skipActiveSearch] to `true` when
+  /// the active list was already loaded and had no match for [ipo].
   Future<IpoResult> checkResult({
     required Account account,
     required Ipo ipo,
     String? applicantFormId,
+    bool skipActiveSearch = false,
   }) async {
     try {
       final session = await _authenticate(account);
       final token = session.token;
 
       String? formId = applicantFormId?.trim();
+      var isMigrated = false;
+
       if (formId == null || formId.isEmpty) {
-        final searchPayload = _activeSearchPayload();
-        final searchResp = await _withWafRetry(
-          () => _client
-              .post(
-                Uri.parse('$_baseUrl/meroShare/applicantForm/active/search/'),
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Accept': 'application/json',
-                  'Authorization': token,
-                },
-                body: jsonEncode(searchPayload),
-              )
-              .timeout(_requestTimeout),
-        );
-
-        if (searchResp.statusCode != 200) {
-          throw IpoApiException(
-            'Failed to fetch application history: '
-            '${searchResp.statusCode}',
+        if (!skipActiveSearch) {
+          final searchPayload = _activeSearchPayload();
+          final searchResp = await _withWafRetry(
+            () => _client
+                .post(
+                  Uri.parse('$_baseUrl/meroShare/applicantForm/active/search/'),
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'Authorization': token,
+                  },
+                  body: jsonEncode(searchPayload),
+                )
+                .timeout(_requestTimeout),
           );
+
+          if (searchResp.statusCode != 200) {
+            throw IpoApiException(
+              'Failed to fetch application history: '
+              '${searchResp.statusCode}',
+            );
+          }
+
+          final searchData = _decodeJson(searchResp.body);
+          final items =
+              (searchData is Map ? searchData['object'] as List? : null) ?? [];
+          final match = items
+              .whereType<Map>()
+              .cast<Map<String, dynamic>>()
+              .where((e) => e['companyShareId']?.toString() == ipo.id)
+              .toList();
+
+          if (match.isNotEmpty) {
+            formId = match.first['applicantFormId']?.toString().trim();
+            if (formId == null || formId.isEmpty) {
+              throw const IpoApiException(
+                'MeroShare did not return an application form ID.',
+              );
+            }
+          }
         }
 
-        final searchData = _decodeJson(searchResp.body);
-        final items =
-            (searchData is Map ? searchData['object'] as List? : null) ?? [];
-        final match = items
-            .whereType<Map>()
-            .cast<Map<String, dynamic>>()
-            .where((e) => e['companyShareId']?.toString() == ipo.id)
-            .toList();
-
-        if (match.isEmpty) {
-          return IpoResult(
-            accountId: account.id,
-            ipoId: ipo.id,
-            isAllotted: false,
-            status: 'not_applied',
-          );
-        }
-
-        formId = match.first['applicantFormId']?.toString().trim();
         if (formId == null || formId.isEmpty) {
-          throw const IpoApiException(
-            'MeroShare did not return an application form ID.',
-          );
+          try {
+            final migratedPayload = _migratedSearchPayload();
+            final migratedResp = await _withWafRetry(
+              () => _client
+                  .post(
+                    Uri.parse(
+                      '$_baseUrl/meroShare/migrated/applicantForm/search/',
+                    ),
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'Accept': 'application/json',
+                      'Authorization': token,
+                    },
+                    body: jsonEncode(migratedPayload),
+                  )
+                  .timeout(_requestTimeout),
+            );
+
+            if (migratedResp.statusCode != 200) {
+              throw IpoApiException(
+                'Failed to fetch older application history: '
+                '${migratedResp.statusCode}',
+              );
+            }
+
+            final migratedData = _decodeJson(migratedResp.body);
+            if (migratedData is! Map || migratedData['object'] is! List) {
+              throw const IpoApiException(
+                'Unexpected older application history response.',
+              );
+            }
+
+            final migratedItems = migratedData['object'] as List;
+            final migratedMatch = migratedItems
+                .whereType<Map>()
+                .cast<Map<String, dynamic>>()
+                .where((e) => e['companyShareId']?.toString() == ipo.id)
+                .toList();
+
+            if (migratedMatch.isEmpty) {
+              return IpoResult(
+                accountId: account.id,
+                ipoId: ipo.id,
+                isAllotted: false,
+                status: 'not_applied',
+              );
+            }
+
+            formId =
+                migratedMatch.first['applicantFormId']?.toString().trim();
+            if (formId == null || formId.isEmpty) {
+              throw const IpoApiException(
+                'MeroShare did not return an application form ID.',
+              );
+            }
+            isMigrated = true;
+          } catch (_) {
+            return IpoResult(
+              accountId: account.id,
+              ipoId: ipo.id,
+              isAllotted: false,
+              status: 'not_applied',
+              message:
+                  'No recent application found. Older ones could not be checked.',
+            );
+          }
         }
       }
 
+      final detailUrl = isMigrated
+          ? '$_baseUrl/meroShare/migrated/applicantForm/report/$formId'
+          : '$_baseUrl/meroShare/applicantForm/report/detail/$formId';
       final detailResp = await _withWafRetry(
         () => _client
             .get(
-              Uri.parse(
-                '$_baseUrl/meroShare/applicantForm/report/detail/$formId',
-              ),
+              Uri.parse(detailUrl),
               headers: {'Accept': 'application/json', 'Authorization': token},
             )
             .timeout(_requestTimeout),
@@ -940,18 +1087,7 @@ class IpoApiService {
       }
 
       final detail = _decodeJson(detailResp.body) as Map<String, dynamic>;
-      final statusName = detail['statusName'] as String? ?? '';
-      final allotted = statusName == 'ALLOTED'; // MeroShare spelling
-      final allottedShares =
-          allotted ? (detail['receivedKitta'] as num?)?.toInt() : null;
-
-      return IpoResult(
-        accountId: account.id,
-        ipoId: ipo.id,
-        isAllotted: allotted,
-        allottedShares: allottedShares,
-        status: allotted ? 'allotted' : 'not_allotted',
-      );
+      return _classifyDetail(account: account, ipo: ipo, detail: detail);
     } catch (e) {
       return IpoResult(
         accountId: account.id,

@@ -52,6 +52,8 @@ void main() {
       await storage.saveAccount(_acct('2', 'user2'));
 
       var searchCalls = 0;
+      var migratedSearchCalls = 0;
+      final migratedSearchAuths = <String?>[];
       var detailCalls = 0;
 
       final api = IpoApiService(
@@ -87,6 +89,11 @@ void main() {
             // user2 succeeded during _loadTier1 but did not apply for 900.
             return _json({'object': <Object>[]});
           }
+          if (request.url.path.endsWith('/migrated/applicantForm/search/')) {
+            migratedSearchCalls++;
+            migratedSearchAuths.add(request.headers['Authorization']);
+            return _json({'object': <Object>[]});
+          }
           if (request.url.path.endsWith('/applicantForm/report/detail/555')) {
             detailCalls++;
             return _json({
@@ -117,12 +124,85 @@ void main() {
       await tester.tap(find.textContaining('Check Results  ·  2 accounts'));
       await tester.pumpAndSettle();
 
-      // No redundant active/search during checkResults; only detail for user1.
+      // No redundant active/search during checkResults; only detail for user1
+      // and older/migrated search for user2.
       expect(searchCalls, 2);
+      expect(migratedSearchCalls, 1);
+      expect(migratedSearchAuths, ['tok-user2']);
       expect(detailCalls, 1);
       // Both the table and the result summary sheet show the outcomes.
       expect(find.text('10 shares'), findsAtLeastNWidgets(1));
       expect(find.text('Not applied'), findsAtLeastNWidgets(1));
+    },
+  );
+
+  testWidgets(
+    'BulkResultScreen shows Pending and Result not out yet for pending account',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = await StorageService.createForTesting(
+        prefs: prefs,
+        secure: const FlutterSecureStorage(),
+      );
+      await storage.saveAccount(_acct('1', 'user1'));
+
+      final api = IpoApiService(
+        wafRetryDelay: Duration.zero,
+        client: MockClient((request) async {
+          if (request.url.path.endsWith('/meroShare/auth/')) {
+            return _json(
+              <String, Object>{},
+              headers: {'authorization': 'tok-user1'},
+            );
+          }
+          if (request.url.path.endsWith('/applicantForm/active/search/')) {
+            return _json({
+              'object': [
+                {
+                  'companyShareId': 900,
+                  'applicantFormId': 555,
+                  'companyName': 'Pending Hydro Ltd',
+                  'scrip': 'PHL',
+                  'shareTypeName': 'IPO',
+                  'issueOpenDate': '2026-12-01',
+                  'issueCloseDate': '2026-12-05',
+                  'minPrice': 100,
+                  'minUnit': 10,
+                },
+              ],
+            });
+          }
+          if (request.url.path.endsWith('/applicantForm/report/detail/555')) {
+            return _json({
+              'statusName': 'BLOCKED_APPROVE',
+              'receivedKitta': 0,
+            });
+          }
+          return http.Response('unexpected ${request.url.path}', 404);
+        }),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: BulkResultScreen(
+            storage: storage,
+            apiService: api,
+            tier1Delay: Duration.zero,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.textContaining('Check Results  ·  1 account'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pending'), findsAtLeastNWidgets(1));
+      expect(find.text('Result not out yet'), findsOneWidget);
+      expect(find.text('No allotment this time'), findsNothing);
+      expect(find.textContaining('BLOCKED_APPROVE'), findsAtLeastNWidgets(1));
     },
   );
 

@@ -186,7 +186,7 @@ class IpoResult {
   final bool isAllotted;
   final int? allottedShares;
 
-  /// One of: `allotted`, `not_allotted`, `not_applied`, `error`.
+  /// One of: `allotted`, `not_allotted`, `pending`, `not_applied`, `error`.
   final String status;
   final String? message;
 
@@ -200,6 +200,7 @@ class IpoResult {
   });
 
   bool get hasError => status == 'error';
+  bool get isPending => status == 'pending';
   bool get notApplied => status == 'not_applied';
 
   factory IpoResult.fromJson(Map<String, dynamic> json) => IpoResult(

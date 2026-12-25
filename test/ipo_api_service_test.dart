@@ -347,5 +347,434 @@ void main() {
         contains('/api/meroShare/applicantForm/report/detail/777'),
       );
     });
+
+    test(
+      'classifies statusName spellings, letter cases, and non-final values',
+      () async {
+        final cases = <({
+          Object? statusName,
+          String expectedStatus,
+          bool expectedAllotted,
+          bool expectedPending,
+          int? expectedShares,
+          String? expectedMessage,
+        })>[
+          (
+            statusName: 'ALLOTED',
+            expectedStatus: 'allotted',
+            expectedAllotted: true,
+            expectedPending: false,
+            expectedShares: 10,
+            expectedMessage: null,
+          ),
+          (
+            statusName: 'Alloted',
+            expectedStatus: 'allotted',
+            expectedAllotted: true,
+            expectedPending: false,
+            expectedShares: 10,
+            expectedMessage: null,
+          ),
+          (
+            statusName: 'Allotted',
+            expectedStatus: 'allotted',
+            expectedAllotted: true,
+            expectedPending: false,
+            expectedShares: 10,
+            expectedMessage: null,
+          ),
+          (
+            statusName: 'NOT_ALLOTED',
+            expectedStatus: 'not_allotted',
+            expectedAllotted: false,
+            expectedPending: false,
+            expectedShares: null,
+            expectedMessage: null,
+          ),
+          (
+            statusName: 'Not Allotted',
+            expectedStatus: 'not_allotted',
+            expectedAllotted: false,
+            expectedPending: false,
+            expectedShares: null,
+            expectedMessage: null,
+          ),
+          (
+            statusName: 'rejected',
+            expectedStatus: 'not_allotted',
+            expectedAllotted: false,
+            expectedPending: false,
+            expectedShares: null,
+            expectedMessage: 'Application was rejected.',
+          ),
+          (
+            statusName: 'BLOCKED_APPROVE',
+            expectedStatus: 'pending',
+            expectedAllotted: false,
+            expectedPending: true,
+            expectedShares: null,
+            expectedMessage:
+                'No result in MeroShare yet (status: BLOCKED_APPROVE).',
+          ),
+          (
+            statusName: '',
+            expectedStatus: 'pending',
+            expectedAllotted: false,
+            expectedPending: true,
+            expectedShares: null,
+            expectedMessage: 'No result in MeroShare yet.',
+          ),
+          (
+            statusName: null,
+            expectedStatus: 'pending',
+            expectedAllotted: false,
+            expectedPending: true,
+            expectedShares: null,
+            expectedMessage: 'No result in MeroShare yet.',
+          ),
+        ];
+
+        for (final c in cases) {
+          final service = IpoApiService(
+            wafRetryDelay: Duration.zero,
+            client: MockClient((request) async {
+              if (request.url.path.endsWith('/meroShare/auth/')) {
+                return _json(
+                  <String, Object>{},
+                  headers: {'authorization': 'jwt-case'},
+                );
+              }
+              if (request.url.path.endsWith('/applicantForm/report/detail/777')) {
+                return _json({
+                  'statusName': c.statusName,
+                  'receivedKitta': 10,
+                });
+              }
+              return http.Response('unexpected ${request.url.path}', 404);
+            }),
+          );
+
+          final result = await service.checkResult(
+            account: _account(),
+            ipo: _ipo(id: '900'),
+            applicantFormId: '777',
+          );
+
+          expect(
+            result.status,
+            c.expectedStatus,
+            reason: 'statusName=${c.statusName}',
+          );
+          expect(
+            result.isAllotted,
+            c.expectedAllotted,
+            reason: 'statusName=${c.statusName}',
+          );
+          expect(
+            result.isPending,
+            c.expectedPending,
+            reason: 'statusName=${c.statusName}',
+          );
+          expect(
+            result.allottedShares,
+            c.expectedShares,
+            reason: 'statusName=${c.statusName}',
+          );
+          if (c.expectedMessage != null) {
+            expect(
+              result.message,
+              c.expectedMessage,
+              reason: 'statusName=${c.statusName}',
+            );
+          }
+        }
+      },
+    );
+
+    test('parses string receivedKitta only when allotted', () async {
+      IpoApiService serviceWith(String statusName, String kitta) =>
+          IpoApiService(
+            wafRetryDelay: Duration.zero,
+            client: MockClient((request) async {
+              if (request.url.path.endsWith('/meroShare/auth/')) {
+                return _json(
+                  <String, Object>{},
+                  headers: {'authorization': 'jwt-kitta'},
+                );
+              }
+              if (request.url.path.endsWith('/applicantForm/report/detail/777')) {
+                return _json({
+                  'statusName': statusName,
+                  'receivedKitta': kitta,
+                });
+              }
+              return http.Response('unexpected ${request.url.path}', 404);
+            }),
+          );
+
+      final allotted = await serviceWith('Allotted', '15').checkResult(
+        account: _account(),
+        ipo: _ipo(id: '900'),
+        applicantFormId: '777',
+      );
+      expect(allotted.isAllotted, isTrue);
+      expect(allotted.status, 'allotted');
+      expect(allotted.allottedShares, 15);
+
+      final notAllotted = await serviceWith('NOT_ALLOTED', '15').checkResult(
+        account: _account(),
+        ipo: _ipo(id: '900'),
+        applicantFormId: '777',
+      );
+      expect(notAllotted.isAllotted, isFalse);
+      expect(notAllotted.status, 'not_allotted');
+      expect(notAllotted.allottedShares, isNull);
+    });
+
+    test(
+      'finds older application via migrated search and migrated detail',
+      () async {
+        final calledPaths = <String>[];
+        Map<String, dynamic>? migratedBody;
+
+        final service = IpoApiService(
+          wafRetryDelay: Duration.zero,
+          client: MockClient((request) async {
+            calledPaths.add(request.url.path);
+            if (request.url.path.endsWith('/meroShare/auth/')) {
+              return _json(
+                <String, Object>{},
+                headers: {'authorization': 'jwt-old'},
+              );
+            }
+            if (request.url.path.endsWith('/applicantForm/active/search/')) {
+              return _json({'object': <Object>[]});
+            }
+            if (request.url.path.endsWith(
+              '/meroShare/migrated/applicantForm/search/',
+            )) {
+              expect(request.method, 'POST');
+              migratedBody = jsonDecode(request.body) as Map<String, dynamic>;
+              return _json({
+                'object': [
+                  {'companyShareId': 900, 'applicantFormId': 888},
+                ],
+              });
+            }
+            if (request.url.path.endsWith(
+              '/meroShare/migrated/applicantForm/report/888',
+            )) {
+              expect(request.method, 'GET');
+              return _json({
+                'statusName': 'Allotted',
+                'receivedKitta': '20',
+              });
+            }
+            return http.Response('unexpected ${request.url.path}', 404);
+          }),
+        );
+
+        final result = await service.checkResult(
+          account: _account(),
+          ipo: _ipo(id: '900'),
+        );
+
+        expect(result.status, 'allotted');
+        expect(result.isAllotted, isTrue);
+        expect(result.isPending, isFalse);
+        expect(result.allottedShares, 20);
+        expect(
+          calledPaths,
+          contains('/api/meroShare/migrated/applicantForm/search/'),
+        );
+        expect(
+          calledPaths,
+          contains('/api/meroShare/migrated/applicantForm/report/888'),
+        );
+        expect(migratedBody, isNotNull);
+        expect(migratedBody!['page'], 1);
+        expect(migratedBody!['size'], 200);
+        expect(migratedBody!['searchRoleViewConstants'], 'VIEW');
+        expect(migratedBody!['filterFieldParams'], isA<List<Object?>>());
+        expect(migratedBody!['filterDateParams'], [
+          {
+            'key': 'appliedDate',
+            'condition': '',
+            'alias': '',
+            'value': '',
+          },
+        ]);
+      },
+    );
+
+    test(
+      'returns not_applied without message when not in active or older list',
+      () async {
+        final service = IpoApiService(
+          wafRetryDelay: Duration.zero,
+          client: MockClient((request) async {
+            if (request.url.path.endsWith('/meroShare/auth/')) {
+              return _json(
+                <String, Object>{},
+                headers: {'authorization': 'jwt-none'},
+              );
+            }
+            if (request.url.path.endsWith('/applicantForm/active/search/')) {
+              return _json({'object': <Object>[]});
+            }
+            if (request.url.path.endsWith(
+              '/meroShare/migrated/applicantForm/search/',
+            )) {
+              return _json({'object': <Object>[]});
+            }
+            return http.Response('unexpected ${request.url.path}', 404);
+          }),
+        );
+
+        final result = await service.checkResult(
+          account: _account(),
+          ipo: _ipo(id: '900'),
+        );
+
+        expect(result.status, 'not_applied');
+        expect(result.isAllotted, isFalse);
+        expect(result.isPending, isFalse);
+        expect(result.allottedShares, isNull);
+        expect(result.message, isNull);
+      },
+    );
+
+    test(
+      'returns not_applied with message when older search fails',
+      () async {
+        final service = IpoApiService(
+          wafRetryDelay: Duration.zero,
+          client: MockClient((request) async {
+            if (request.url.path.endsWith('/meroShare/auth/')) {
+              return _json(
+                <String, Object>{},
+                headers: {'authorization': 'jwt-old-err'},
+              );
+            }
+            if (request.url.path.endsWith('/applicantForm/active/search/')) {
+              return _json({'object': <Object>[]});
+            }
+            if (request.url.path.endsWith(
+              '/meroShare/migrated/applicantForm/search/',
+            )) {
+              return http.Response('Server error', 500);
+            }
+            return http.Response('unexpected ${request.url.path}', 404);
+          }),
+        );
+
+        final result = await service.checkResult(
+          account: _account(),
+          ipo: _ipo(id: '900'),
+        );
+
+        expect(result.status, 'not_applied');
+        expect(result.isAllotted, isFalse);
+        expect(result.isPending, isFalse);
+        expect(
+          result.message,
+          'No recent application found. Older ones could not be checked.',
+        );
+      },
+    );
+
+    test(
+      'skipActiveSearch makes no active request and checks older list',
+      () async {
+        final calledPaths = <String>[];
+        final service = IpoApiService(
+          wafRetryDelay: Duration.zero,
+          client: MockClient((request) async {
+            calledPaths.add(request.url.path);
+            if (request.url.path.endsWith('/meroShare/auth/')) {
+              return _json(
+                <String, Object>{},
+                headers: {'authorization': 'jwt-skip'},
+              );
+            }
+            if (request.url.path.endsWith(
+              '/meroShare/migrated/applicantForm/search/',
+            )) {
+              return _json({
+                'object': [
+                  {'companyShareId': 900, 'applicantFormId': 889},
+                ],
+              });
+            }
+            if (request.url.path.endsWith(
+              '/meroShare/migrated/applicantForm/report/889',
+            )) {
+              return _json({
+                'statusName': 'BLOCKED_APPROVE',
+                'receivedKitta': 0,
+              });
+            }
+            return http.Response('unexpected ${request.url.path}', 404);
+          }),
+        );
+
+        final result = await service.checkResult(
+          account: _account(),
+          ipo: _ipo(id: '900'),
+          skipActiveSearch: true,
+        );
+
+        expect(
+          calledPaths.any((p) => p.contains('active/search')),
+          isFalse,
+        );
+        expect(
+          calledPaths,
+          contains('/api/meroShare/migrated/applicantForm/search/'),
+        );
+        expect(result.status, 'pending');
+        expect(result.isPending, isTrue);
+        expect(
+          result.message,
+          'No result in MeroShare yet (status: BLOCKED_APPROVE).',
+        );
+      },
+    );
+
+    test(
+      'returns error without checking older list when active search fails',
+      () async {
+        final calledPaths = <String>[];
+        final service = IpoApiService(
+          wafRetryDelay: Duration.zero,
+          client: MockClient((request) async {
+            calledPaths.add(request.url.path);
+            if (request.url.path.endsWith('/meroShare/auth/')) {
+              return _json(
+                <String, Object>{},
+                headers: {'authorization': 'jwt-act-err'},
+              );
+            }
+            if (request.url.path.endsWith('/applicantForm/active/search/')) {
+              return http.Response('Server error', 500);
+            }
+            return http.Response('unexpected ${request.url.path}', 404);
+          }),
+        );
+
+        final result = await service.checkResult(
+          account: _account(),
+          ipo: _ipo(id: '900'),
+        );
+
+        expect(result.status, 'error');
+        expect(result.isAllotted, isFalse);
+        expect(result.isPending, isFalse);
+        expect(
+          calledPaths.any((p) => p.contains('migrated/applicantForm/search')),
+          isFalse,
+        );
+      },
+    );
   });
 }
