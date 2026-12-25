@@ -7,6 +7,7 @@ import '../services/ipo_api_service.dart';
 import '../services/storage_service.dart';
 import '../services/headless_scraper.dart';
 import '../theme/app_theme.dart';
+import '../widgets/undecided_results.dart';
 import '../widgets/shared_widgets.dart';
 
 class BulkResultScreen extends StatefulWidget {
@@ -141,8 +142,8 @@ class _BulkResultScreenState extends State<BulkResultScreen>
   }
 
   void _showResultPopup() {
-    final allotted = _results.values.where((r) => r.isAllotted).length;
-    final notAllotted = _results.values.where((r) => !r.isAllotted).length;
+    int count(IpoOutcome o) =>
+        _results.values.where((r) => r.outcome == o).length;
     final totalShares = _results.values.fold(
       0,
       (s, r) => s + (r.allottedShares ?? 0),
@@ -150,6 +151,9 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     final accounts = _accounts
         .where((a) => _selectedAccounts.contains(a.id))
         .toList();
+    bool isDecided(IpoResult? r) =>
+        r?.outcome == IpoOutcome.allotted ||
+        r?.outcome == IpoOutcome.notAllotted;
 
     showModalBottomSheet(
       context: context,
@@ -158,9 +162,10 @@ class _BulkResultScreenState extends State<BulkResultScreen>
       builder: (ctx) => _ResultPopup(
         ipo: _selectedIpo!,
         results: _results,
-        accounts: accounts,
-        allotted: allotted,
-        notAllotted: notAllotted,
+        accounts: accounts.where((a) => isDecided(_results[a.id])).toList(),
+        undecided: accounts.where((a) => !isDecided(_results[a.id])).toList(),
+        allotted: count(IpoOutcome.allotted),
+        notAllotted: count(IpoOutcome.notAllotted),
         totalShares: totalShares,
       ),
     );
@@ -427,7 +432,7 @@ class _ResultRow extends StatelessWidget {
         '—',
         style: TextStyle(color: context.appInkLight, fontSize: 13),
       );
-    } else if (result!.isAllotted) {
+    } else if (result!.outcome == IpoOutcome.allotted) {
       statusWidget = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -451,27 +456,19 @@ class _ResultRow extends StatelessWidget {
         ],
       );
     } else {
-      statusWidget = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(
-              color: context.appInkLight,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            '0',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: context.appInkMuted,
-            ),
-          ),
-        ],
+      final (label, color) = switch (result!.outcome) {
+        IpoOutcome.didNotApply => ('Did not apply', context.appInkMuted),
+        IpoOutcome.checkFailed => ('Check failed', context.appWarning),
+        _ => ('Not allotted', context.appError),
+      };
+      statusWidget = Text(
+        label,
+        textAlign: TextAlign.right,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
       );
     }
 
@@ -547,13 +544,16 @@ class _ResultRow extends StatelessWidget {
 class _ResultPopup extends StatelessWidget {
   final Ipo ipo;
   final Map<String, IpoResult> results;
+  /// Accounts with a real allotment decision; the rest are in [undecided].
   final List<Account> accounts;
+  final List<Account> undecided;
   final int allotted, notAllotted, totalShares;
 
   const _ResultPopup({
     required this.ipo,
     required this.results,
     required this.accounts,
+    required this.undecided,
     required this.allotted,
     required this.notAllotted,
     required this.totalShares,
@@ -562,6 +562,9 @@ class _ResultPopup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasWin = allotted > 0;
+    final noWinTitle = notAllotted > 0
+        ? 'Better Luck Next Time'
+        : 'No Allotment Result';
     final bottom = MediaQuery.of(context).padding.bottom;
 
     return Container(
@@ -607,7 +610,7 @@ class _ResultPopup extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      hasWin ? 'Congratulations!' : 'Better Luck Next Time',
+                      hasWin ? 'Congratulations!' : noWinTitle,
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w800,
@@ -657,6 +660,7 @@ class _ResultPopup extends StatelessWidget {
                   ],
                 ),
               ),
+              UndecidedResults(accounts: undecided, results: results),
 
               // Per-account results
               if (accounts.isNotEmpty)
