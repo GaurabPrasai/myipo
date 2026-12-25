@@ -45,6 +45,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   List<Ipo> _feedOpenIpos = [];
   bool _initialLoad = true;
   bool _refreshing = false;
+  bool _showAllUpcoming = false;
   String? _error;
   late int _lastResetEpoch;
   String? _lastApiAccountKey;
@@ -192,45 +193,69 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Future<void> _fetch({bool isRefresh = false}) async {
+    if (_refreshing) return;
     if (isRefresh) {
+      if (!mounted) return;
       setState(() => _refreshing = true);
     }
     try {
-      unawaited(_fetchFeedIssues());
       final account = _apiAccount;
-      if (account == null) {
-        if (mounted) {
-          setState(() {
-            _initialLoad = false;
-            _refreshing = false;
-            _error = null;
-          });
+      List<Ipo>? meroshareOpen;
+      Object? meroshareError;
+
+      Future<void> runFeed() async {
+        try {
+          await _fetchFeedIssues();
+        } catch (_) {
+          // Feed fetch falls back to cache internally; do not fail MeroShare sync.
         }
-        return;
       }
 
-      final openIpos = await IpoApiService.instance.fetchOpenIpos(
-        account: account,
-      );
+      Future<void> runMeroShare() async {
+        if (account == null) return;
+        try {
+          final openIpos = await IpoApiService.instance.fetchOpenIpos(
+            account: account,
+          );
 
-      if (widget.storage.notificationsEnabled) {
-        final seen = widget.storage.seenIpoIds;
-        for (final ipo in openIpos) {
-          if (!seen.contains(ipo.id)) {
-            await NotificationService.instance.notifyNewIpo(ipo);
-            await widget.storage.markIpoSeen(ipo.id);
-            seen.add(ipo.id);
+          if (widget.storage.notificationsEnabled) {
+            final seen = widget.storage.seenIpoIds;
+            for (final ipo in openIpos) {
+              if (!seen.contains(ipo.id)) {
+                await NotificationService.instance.notifyNewIpo(ipo);
+                await widget.storage.markIpoSeen(ipo.id);
+                seen.add(ipo.id);
+              }
+            }
           }
+
+          await widget.storage.cacheOpenIpos(openIpos);
+          meroshareOpen = openIpos;
+        } catch (e) {
+          meroshareError = e;
         }
       }
 
-      await widget.storage.cacheOpenIpos(openIpos);
+      await Future.wait([runFeed(), runMeroShare()]);
       if (!mounted) return;
       setState(() {
-        _openIpos = Ipo.filterOpenAt(openIpos, DateTime.now());
+        if (account == null) {
+          _openIpos = FeedService.mergeOpenIpos(
+            meroshareOpen: const [],
+            feedOpen: _feedOpenIpos,
+          );
+          _error = null;
+        } else if (meroshareError != null) {
+          _error = _friendlyError(meroshareError!);
+        } else if (meroshareOpen != null) {
+          _openIpos = FeedService.mergeOpenIpos(
+            meroshareOpen: meroshareOpen!,
+            feedOpen: _feedOpenIpos,
+          );
+          _error = null;
+        }
         _initialLoad = false;
         _refreshing = false;
-        _error = null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -239,6 +264,13 @@ class _DashboardScreenState extends State<DashboardScreen>
         _initialLoad = false;
         _refreshing = false;
       });
+    } finally {
+      if (mounted && (_refreshing || _initialLoad)) {
+        setState(() {
+          _initialLoad = false;
+          _refreshing = false;
+        });
+      }
     }
   }
 
@@ -268,8 +300,10 @@ class _DashboardScreenState extends State<DashboardScreen>
           slivers: [
             // ── Editorial header ────────────────────────────────────────────
             SliverAppBar(
-              floating: true,
-              snap: true,
+              pinned: true,
+              floating: false,
+              snap: false,
+              scrolledUnderElevation: 0,
               backgroundColor: context.appBg,
               surfaceTintColor: Colors.transparent,
               toolbarHeight: 64,
@@ -360,14 +394,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                           onPressed: () => widget.onNavigate(3),
                           style: TextButton.styleFrom(
                             foregroundColor: context.appAccent,
-                            minimumSize: Size.zero,
+                            minimumSize: const Size(44, 40),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
-                              vertical: 6,
+                              vertical: 8,
                             ),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            visualDensity: VisualDensity.compact,
-                            textStyle: const TextStyle(
+                            textStyle: AppTheme.sans(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
@@ -390,14 +423,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                               : () => _fetch(isRefresh: true),
                           style: TextButton.styleFrom(
                             foregroundColor: context.appError,
-                            minimumSize: Size.zero,
+                            minimumSize: const Size(44, 40),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
-                              vertical: 6,
+                              vertical: 8,
                             ),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            visualDensity: VisualDensity.compact,
-                            textStyle: const TextStyle(
+                            textStyle: AppTheme.sans(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
@@ -462,12 +494,31 @@ class _DashboardScreenState extends State<DashboardScreen>
                         trailing: _CountPill(count: upcomingIpos.length),
                       ),
                       const SizedBox(height: 10),
-                      ...upcomingIpos.take(4).map(
+                      ...(_showAllUpcoming
+                              ? upcomingIpos
+                              : upcomingIpos.take(4))
+                          .map(
                         (ipo) => Padding(
                           padding: const EdgeInsets.only(bottom: 10),
                           child: _UpcomingIpoCard(ipo: ipo),
                         ),
                       ),
+                      if (upcomingIpos.length > 4)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Center(
+                            child: TextButton(
+                              onPressed: () => setState(
+                                () => _showAllUpcoming = !_showAllUpcoming,
+                              ),
+                              child: Text(
+                                _showAllUpcoming
+                                    ? 'Show fewer'
+                                    : 'Show all ${upcomingIpos.length} upcoming',
+                              ),
+                            ),
+                          ),
+                        ),
                       const SizedBox(height: 24),
                     ],
 
@@ -547,6 +598,9 @@ String _symbolFor(Ipo ipo) {
 
 String _typeLabel(String type) => type.replaceAll('_', ' ');
 
+String _cleanName(String name) =>
+    name.trim().replaceAll(RegExp(r'\s+'), ' ');
+
 String _formatPrice(double value) {
   if (value == value.roundToDouble()) return value.toStringAsFixed(0);
   return value.toStringAsFixed(2);
@@ -584,18 +638,11 @@ class _PortfolioHeroCard extends StatelessWidget {
             ? StatusType.error
             : StatusType.neutral;
     final profitText =
-        '${realizedProfit < 0 ? '-' : ''}Rs ${fmtMoney.format(realizedProfit.abs())}';
+        '${realizedProfit < 0 ? '-' : ''}Rs. ${fmtMoney.format(realizedProfit.abs())}';
 
     return Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            context.appAccent.withValues(alpha: context.isDark ? 0.22 : 0.12),
-            context.appSurface,
-          ],
-        ),
+        gradient: context.appHeroGradient,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: context.appBorder),
         boxShadow: context.appCardShadow,
@@ -608,86 +655,148 @@ class _PortfolioHeroCard extends StatelessWidget {
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      'PORTFOLIO',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.15,
-                        color: context.appInkMuted,
+            child: totalCount == 0
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'PORTFOLIO',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.15,
+                              color: context.appInkMuted,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            'Add',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: context.appAccent,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: context.appAccent,
+                          ),
+                        ],
                       ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      'Details',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: context.appAccent,
+                      const SizedBox(height: 12),
+                      Text(
+                        'Track your allotments',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                          color: context.appInk,
+                          height: 1.2,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 2),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 16,
-                      color: context.appAccent,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'Realized P&L',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: context.appInkMuted,
+                      const SizedBox(height: 4),
+                      Text(
+                        'Add shares you were allotted to see your profit and return here.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.4,
+                          color: context.appInkMuted,
+                        ),
+                      ),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'PORTFOLIO',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.15,
+                              color: context.appInkMuted,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            'Details',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: context.appAccent,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: context.appAccent,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Realized P&L',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: context.appInkMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        profitText,
+                        style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.6,
+                          color: profitColor,
+                          height: 1.1,
+                        ),
+                      ),
+                      if (soldCount > 0) ...[
+                        const SizedBox(height: 12),
+                        StatusBadge(
+                          label:
+                              'ROI ${roiPercent >= 0 ? '+' : ''}${roiPercent.toStringAsFixed(2)}%',
+                          type: roiType,
+                          icon: roiPercent < 0
+                              ? Icons.trending_down_rounded
+                              : Icons.trending_up_rounded,
+                        ),
+                      ],
+                      const SizedBox(height: 16),
+                      Container(height: 1, color: context.appBorder),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _HeroStat(
+                              label: 'Holdings',
+                              value: '$holdings',
+                            ),
+                          ),
+                          const _HeroDivider(),
+                          Expanded(
+                            child: _HeroStat(label: 'Sold', value: '$soldCount'),
+                          ),
+                          const _HeroDivider(),
+                          Expanded(
+                            child: _HeroStat(
+                              label: 'Trades',
+                              value: '$totalCount',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  profitText,
-                  style: TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.6,
-                    color: profitColor,
-                    height: 1.1,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                StatusBadge(
-                  label:
-                      'ROI ${roiPercent >= 0 ? '+' : ''}${roiPercent.toStringAsFixed(2)}%',
-                  type: roiType,
-                  icon: roiPercent < 0
-                      ? Icons.trending_down_rounded
-                      : Icons.trending_up_rounded,
-                ),
-                const SizedBox(height: 16),
-                Container(height: 1, color: context.appBorder),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _HeroStat(label: 'Holdings', value: '$holdings'),
-                    ),
-                    _HeroDivider(),
-                    Expanded(
-                      child: _HeroStat(label: 'Sold', value: '$soldCount'),
-                    ),
-                    _HeroDivider(),
-                    Expanded(
-                      child: _HeroStat(label: 'Trades', value: '$totalCount'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
           ),
         ),
       ),
@@ -768,7 +877,7 @@ class _UpcomingIpoCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  ipo.companyName,
+                  _cleanName(ipo.companyName),
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -786,7 +895,7 @@ class _UpcomingIpoCard extends StatelessWidget {
                     StatusBadge(
                       label: ipo.datesConfirmed
                           ? 'Opens $openText'
-                          : 'Coming soon',
+                          : 'Dates TBA',
                       type: StatusType.warning,
                       icon: Icons.event_outlined,
                     ),
@@ -795,13 +904,12 @@ class _UpcomingIpoCard extends StatelessWidget {
                       color: context.appInkMuted,
                       bgColor: context.appSurfaceAlt,
                     ),
-                    TagChip(
-                      label: ipo.datesConfirmed
-                          ? '$openText – $closeText'
-                          : 'Dates TBA',
-                      color: context.appInkMuted,
-                      bgColor: context.appSurfaceAlt,
-                    ),
+                    if (ipo.datesConfirmed)
+                      TagChip(
+                        label: 'Closes $closeText',
+                        color: context.appInkMuted,
+                        bgColor: context.appSurfaceAlt,
+                      ),
                   ],
                 ),
               ],
@@ -867,7 +975,7 @@ class _IpoCard extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            ipo.companyName,
+                            _cleanName(ipo.companyName),
                             style: TextStyle(
                               fontSize: 14.5,
                               fontWeight: FontWeight.w700,
@@ -905,12 +1013,12 @@ class _IpoCard extends StatelessWidget {
                           bgColor: context.appAccentLight,
                         ),
                         TagChip(
-                          label: 'Rs ${_formatPrice(ipo.sharePrice)}',
+                          label: 'Rs. ${_formatPrice(ipo.sharePrice)}',
                           color: context.appInk,
                           bgColor: context.appSurfaceAlt,
                         ),
                         TagChip(
-                          label: 'Min Rs ${fmt.format(ipo.minInvestment)}',
+                          label: 'Min Rs. ${fmt.format(ipo.minInvestment)}',
                           color: context.appInkMuted,
                           bgColor: context.appSurfaceAlt,
                         ),
@@ -1028,7 +1136,7 @@ class _ResultCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  ipo.companyName,
+                  _cleanName(ipo.companyName),
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,

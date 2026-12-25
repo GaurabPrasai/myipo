@@ -88,10 +88,14 @@ class BulkApplyScreen extends StatefulWidget {
   /// Optional request channel used by the dashboard to pre-select an IPO.
   final ValueNotifier<Ipo?>? prefillIpo;
 
+  /// Optional callback to open account setup or management.
+  final VoidCallback? onAddAccount;
+
   const BulkApplyScreen({
     super.key,
     required this.storage,
     this.prefillIpo,
+    this.onAddAccount,
   });
 
   @override
@@ -1020,7 +1024,9 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       appBar: AppBar(
         title: const Text('Bulk Apply'),
         actions: [
-          if (!_applyBlocking && !(_loading && _ipos.isEmpty))
+          if (accounts.isNotEmpty &&
+              !_applyBlocking &&
+              !(_loading && _ipos.isEmpty))
             IconButton(
               icon: const Icon(Icons.refresh_rounded, size: 20),
               onPressed: _loadIpos,
@@ -1031,12 +1037,20 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       body: _loading && _ipos.isEmpty
           ? const Center(child: AppSpinner(size: 28))
           : accounts.isEmpty
-          ? const EmptyState(
+          ? EmptyState(
               icon: Icons.person_outline_rounded,
               title: 'No accounts added',
-              subtitle:
-                  'Add and verify a MeroShare account before applying for '
-                  'issues in bulk.',
+              subtitle: selectedIpo != null
+                  ? 'Add and verify a MeroShare account to apply for ${selectedIpo.companyName}.'
+                  : 'Add and verify a MeroShare account before applying for '
+                        'issues in bulk.',
+              action: widget.onAddAccount == null
+                  ? null
+                  : ElevatedButton.icon(
+                      onPressed: widget.onAddAccount,
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Add account'),
+                    ),
             )
           : _buildBody(
               context,
@@ -1147,27 +1161,31 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
             onPlus: () => _adjustGlobalKitta(selectedIpo, 1),
             onEdit: () => _editGlobalKitta(selectedIpo),
           ),
-          const SizedBox(height: 20),
+          SizedBox(height: eligible.isEmpty ? 20 : 8),
         ],
         SectionHeader(
           title: 'Accounts',
           trailing: eligible.isEmpty
               ? null
-              : GestureDetector(
-                  onTap: _applyBlocking ? null : _toggleAllEligible,
-                  child: Text(
-                    allEligibleSelected ? 'Deselect all' : 'Select all',
-                    style: TextStyle(
+              : TextButton(
+                  onPressed: _applyBlocking ? null : _toggleAllEligible,
+                  style: TextButton.styleFrom(
+                    foregroundColor: context.appAccent,
+                    disabledForegroundColor: context.appInkLight,
+                    minimumSize: const Size(44, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    textStyle: AppTheme.sans(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: _applyBlocking
-                          ? context.appInkLight
-                          : context.appAccent,
                     ),
+                  ),
+                  child: Text(
+                    allEligibleSelected ? 'Deselect all' : 'Select all',
                   ),
                 ),
         ),
-        const SizedBox(height: 10),
+        if (eligible.isEmpty) const SizedBox(height: 10),
         if (eligible.isEmpty) ...[
           NoticeBanner(
             icon: Icons.error_outline_rounded,
@@ -1177,6 +1195,25 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
             message:
                 'Verify your accounts in the Accounts tab. Expired passwords, '
                 'expired DEMAT/accounts, or inactive accounts must be fixed first.',
+            action: widget.onAddAccount == null
+                ? null
+                : TextButton(
+                    onPressed: widget.onAddAccount,
+                    style: TextButton.styleFrom(
+                      foregroundColor: context.appWarning,
+                      minimumSize: const Size(44, 40),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: AppTheme.sans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    child: const Text('Fix'),
+                  ),
           ),
           const SizedBox(height: 10),
         ] else if (_apiAccount == null) ...[
@@ -1657,6 +1694,7 @@ class _KittaCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final minimum = ipo.minShares > 0 ? ipo.minShares : 1;
     return SurfaceCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -1693,7 +1731,7 @@ class _KittaCard extends StatelessWidget {
             children: [
               _StepButton(
                 icon: Icons.remove_rounded,
-                onTap: enabled ? onMinus : null,
+                onTap: enabled && kitta > minimum ? onMinus : null,
               ),
               Expanded(
                 child: InkWell(
@@ -1852,102 +1890,113 @@ class _IpoSelector extends StatelessWidget {
         ? context.appAccent.withValues(alpha: 0.15)
         : context.appSurfaceAlt;
 
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.all(13),
-        decoration: BoxDecoration(
-          color: selected ? context.appAccentLight : context.appSurface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: selected
-                ? context.appAccent
-                : closingSoon
-                ? context.appWarning.withValues(alpha: 0.45)
-                : context.appBorder,
-            width: selected ? 1.5 : 1,
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      selected: selected,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: selected ? context.appAccentLight : context.appSurface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: selected
+                  ? context.appAccent
+                  : closingSoon
+                  ? context.appWarning.withValues(alpha: 0.45)
+                  : context.appBorder,
+              width: selected ? 1.5 : 1,
+            ),
           ),
-        ),
-        child: Row(
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              width: 18,
-              height: 18,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: selected ? context.appAccent : context.appBorder,
-                  width: 1.5,
+          child: Row(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: selected ? context.appAccent : context.appBorder,
+                    width: 1.5,
+                  ),
+                  color: selected ? context.appAccent : Colors.transparent,
                 ),
-                color: selected ? context.appAccent : Colors.transparent,
+                child: selected
+                    ? const Icon(Icons.check, size: 11, color: Colors.white)
+                    : null,
               ),
-              child: selected
-                  ? const Icon(Icons.check, size: 11, color: Colors.white)
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ipo.companyName,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: fg,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${ipo.symbol} · ${_money(ipo.sharePrice)} · Min ${ipo.minShares} units',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: selected
+                            ? context.appAccent
+                            : context.appInkMuted,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      !ipo.datesConfirmed
+                          ? 'Dates TBA'
+                          : open
+                          ? 'Closes ${fmt.format(ipo.closeDate)}'
+                          : 'Closed ${fmt.format(ipo.closeDate)}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: selected
+                            ? context.appAccent
+                            : context.appInkMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(
-                    ipo.companyName,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: fg,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  TagChip(
+                    label: open ? ipo.type.replaceAll('_', ' ') : 'Closed',
+                    color: tagColor,
+                    bgColor: tagBg,
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${ipo.symbol} · ${_money(ipo.sharePrice)} · Min ${ipo.minShares} units',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: selected ? context.appAccent : context.appInkMuted,
+                  if (closingSoon) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      ipo.daysLeft <= 0 ? 'Closes today' : 'Closing soon',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: context.appWarning,
+                      ),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    open
-                        ? 'Closes ${fmt.format(ipo.closeDate)}'
-                        : 'Closed ${fmt.format(ipo.closeDate)}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: selected ? context.appAccent : context.appInkMuted,
-                    ),
-                  ),
+                  ],
                 ],
               ),
-            ),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                TagChip(
-                  label: open ? ipo.type : 'Closed',
-                  color: tagColor,
-                  bgColor: tagBg,
-                ),
-                if (closingSoon) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    ipo.daysLeft <= 0 ? 'Closes today' : 'Closing soon',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      color: context.appWarning,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -2259,25 +2308,29 @@ class _SelectionMark extends StatelessWidget {
       border = context.appBorder;
     }
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      width: 20,
-      height: 20,
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: border, width: 1.5),
+    return Semantics(
+      selected: enabled ? selected : false,
+      enabled: enabled,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        width: 20,
+        height: 20,
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: border, width: 1.5),
+        ),
+        alignment: Alignment.center,
+        child: selected && enabled
+            ? const Icon(Icons.check_rounded, size: 13, color: Colors.white)
+            : !enabled
+            ? Icon(
+                Icons.remove_rounded,
+                size: 12,
+                color: context.appInkLight,
+              )
+            : null,
       ),
-      alignment: Alignment.center,
-      child: selected && enabled
-          ? const Icon(Icons.check_rounded, size: 13, color: Colors.white)
-          : !enabled
-          ? Icon(
-              Icons.remove_rounded,
-              size: 12,
-              color: context.appInkLight,
-            )
-          : null,
     );
   }
 }
@@ -2434,7 +2487,7 @@ class _BottomBar extends StatelessWidget {
                 minimumSize: const Size(0, 46),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
               ),
-              child: Text(cancelRequested ? 'Stopping…' : 'Cancel'),
+              child: Text(cancelRequested ? 'Stopping…' : 'Stop'),
             ),
           ],
         ),
@@ -2551,6 +2604,11 @@ class _ConfirmSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final maxHeight =
+        ((media.size.height - media.padding.top) * 0.9)
+            .clamp(200.0, media.size.height)
+            .toDouble();
     final kittas = accounts.map(kittaFor).toList();
     final totalUnits = kittas.fold<int>(0, (sum, k) => sum + k);
     final totalInvest = totalUnits * ipo.sharePrice;
@@ -2562,117 +2620,142 @@ class _ConfirmSheet extends StatelessWidget {
       if (k > maxK) maxK = k;
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        color: context.appSurface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      padding: EdgeInsets.fromLTRB(
-        20,
-        0,
-        20,
-        20 + MediaQuery.of(context).padding.bottom,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const BottomSheetHandle(),
-          Text(
-            'Confirm bulk apply',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: context.appInk,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Applications are submitted one account at a time with a short pause between accounts.',
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.35,
-              color: context.appInkMuted,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: context.appSurfaceAlt,
-              borderRadius: BorderRadius.circular(14),
-            ),
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Container(
+        decoration: BoxDecoration(
+          color: context.appSurface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _ConfirmRow(label: 'Company', value: ipo.companyName),
-                const SizedBox(height: 8),
-                _ConfirmRow(label: 'Symbol', value: ipo.symbol),
-                const SizedBox(height: 8),
-                _ConfirmRow(label: 'Type', value: ipo.type),
-                const SizedBox(height: 8),
-                _ConfirmRow(
-                  label: 'Share price',
-                  value: _money(ipo.sharePrice),
-                ),
-                const SizedBox(height: 8),
-                _ConfirmRow(label: 'Accounts', value: '${accounts.length}'),
-                const SizedBox(height: 8),
-                _ConfirmRow(
-                  label: 'Units',
-                  value: uniform
-                      ? '${kittas.isEmpty ? 0 : kittas.first} each'
-                      : 'Custom ($minK–$maxK each)',
-                ),
-                const SizedBox(height: 8),
-                _ConfirmRow(label: 'Total units', value: '$totalUnits'),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 10),
-                  child: FlatDivider(),
-                ),
-                _ConfirmRow(
-                  label: 'Total investment',
-                  value: _money(totalInvest),
-                  bold: true,
+                const BottomSheetHandle(),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Confirm bulk apply',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: context.appInk,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Applications are submitted one account at a time with a short pause between accounts.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.35,
+                            color: context.appInkMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: context.appSurfaceAlt,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            children: [
+                              _ConfirmRow(
+                                label: 'Company',
+                                value: ipo.companyName,
+                              ),
+                              const SizedBox(height: 8),
+                              _ConfirmRow(label: 'Symbol', value: ipo.symbol),
+                              const SizedBox(height: 8),
+                              _ConfirmRow(
+                                label: 'Type',
+                                value: ipo.type.replaceAll('_', ' '),
+                              ),
+                              const SizedBox(height: 8),
+                              _ConfirmRow(
+                                label: 'Share price',
+                                value: _money(ipo.sharePrice),
+                              ),
+                              const SizedBox(height: 8),
+                              _ConfirmRow(
+                                label: 'Accounts',
+                                value: '${accounts.length}',
+                              ),
+                              const SizedBox(height: 8),
+                              _ConfirmRow(
+                                label: 'Units',
+                                value: uniform
+                                    ? '${kittas.isEmpty ? 0 : kittas.first} each'
+                                    : 'Custom ($minK–$maxK each)',
+                              ),
+                              const SizedBox(height: 8),
+                              _ConfirmRow(
+                                label: 'Total units',
+                                value: '$totalUnits',
+                              ),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 10),
+                                child: FlatDivider(),
+                              ),
+                              _ConfirmRow(
+                                label: 'Total investment',
+                                value: _money(totalInvest),
+                                bold: true,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!uniform) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            'Custom per-account units are included in the total.',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: context.appAccent,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 18),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size.fromHeight(46),
+                                ),
+                                child: const Text('Cancel'),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: ElevatedButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                style: ElevatedButton.styleFrom(
+                                  minimumSize: const Size.fromHeight(46),
+                                ),
+                                child: const Text('Apply now'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
-          if (!uniform) ...[
-            const SizedBox(height: 10),
-            Text(
-              'Custom per-account units are included in the total.',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: context.appAccent,
-              ),
-            ),
-          ],
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                  ),
-                  child: const Text('Cancel'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                  ),
-                  child: const Text('Apply now'),
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -2796,152 +2879,187 @@ class _KittaSheetState extends State<_KittaSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).padding.bottom;
-    final keyboardInset = MediaQuery.of(context).viewInsets.bottom;
+    final media = MediaQuery.of(context);
+    final keyboardInset = media.viewInsets.bottom;
+    final maxHeight =
+        ((media.size.height - media.padding.top - keyboardInset) * 0.92)
+            .clamp(160.0, media.size.height)
+            .toDouble();
     final error = _value > 0 && !_valid
         ? 'Enter between ${widget.minKitta} and $_maxKitta units'
         : null;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: context.appSurface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + bottomInset + keyboardInset),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const BottomSheetHandle(),
-          Text(
-            widget.title,
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: context.appInk,
-            ),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboardInset),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: Container(
+          decoration: BoxDecoration(
+            color: context.appSurface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           ),
-          const SizedBox(height: 3),
-          Text(
-            widget.subtitle,
-            style: TextStyle(fontSize: 12, color: context.appInkMuted),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 18),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: _StepButton(
-                  icon: Icons.remove_rounded,
-                  size: 44,
-                  onTap: () => _bump(-1),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  controller: _controller,
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  autofocus: true,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(7),
-                  ],
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    color: context.appInk,
-                  ),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: '${widget.minKitta}',
-                    suffixText: 'units',
-                    suffixStyle: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: context.appInkMuted,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const BottomSheetHandle(),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.title,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: context.appInk,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            widget.subtitle,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: context.appInkMuted,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 18),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: _StepButton(
+                                  icon: Icons.remove_rounded,
+                                  size: 44,
+                                  onTap: _value > widget.minKitta
+                                      ? () => _bump(-1)
+                                      : null,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: _controller,
+                                  keyboardType: TextInputType.number,
+                                  textAlign: TextAlign.center,
+                                  autofocus: true,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                    LengthLimitingTextInputFormatter(7),
+                                  ],
+                                  style: TextStyle(
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w800,
+                                    color: context.appInk,
+                                  ),
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    hintText: '${widget.minKitta}',
+                                    suffixText: 'units',
+                                    suffixStyle: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: context.appInkMuted,
+                                    ),
+                                    helperText:
+                                        'Minimum ${widget.minKitta} units',
+                                    errorText: error,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 14,
+                                    ),
+                                  ),
+                                  onChanged: (_) => setState(() {}),
+                                  onSubmitted: (_) => _save(),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: _StepButton(
+                                  icon: Icons.add_rounded,
+                                  size: 44,
+                                  onTap: () => _bump(1),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _valid
+                                ? '${_money(_value * widget.sharePrice)} at ${_money(widget.sharePrice)} per unit'
+                                : 'Enter a valid number of units to continue.',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: _valid
+                                  ? context.appInkMuted
+                                  : context.appError,
+                            ),
+                          ),
+                          if (widget.resetLabel != null) ...[
+                            const SizedBox(height: 2),
+                            TextButton(
+                              onPressed: () => Navigator.pop(
+                                context,
+                                _KittaSheetResult(
+                                  kitta: widget.resetKitta,
+                                  resetToDefault: widget.resetKitta == null,
+                                ),
+                              ),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                ),
+                                minimumSize: const Size(0, 36),
+                              ),
+                              child: Text(widget.resetLabel!),
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed: () => Navigator.pop(context),
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size.fromHeight(46),
+                                  ),
+                                  child: const Text('Cancel'),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: ElevatedButton(
+                                  onPressed: _valid ? _save : null,
+                                  style: ElevatedButton.styleFrom(
+                                    minimumSize: const Size.fromHeight(46),
+                                  ),
+                                  child: const Text('Save'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                    helperText: 'Minimum ${widget.minKitta} units',
-                    errorText: error,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 14,
-                    ),
                   ),
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (_) => _save(),
-                ),
+                ],
               ),
-              const SizedBox(width: 10),
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: _StepButton(
-                  icon: Icons.add_rounded,
-                  size: 44,
-                  onTap: () => _bump(1),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            _valid
-                ? '${_money(_value * widget.sharePrice)} at ${_money(widget.sharePrice)} per unit'
-                : 'Enter a valid number of units to continue.',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: _valid ? context.appInkMuted : context.appError,
             ),
           ),
-          if (widget.resetLabel != null) ...[
-            const SizedBox(height: 2),
-            TextButton(
-              onPressed: () => Navigator.pop(
-                context,
-                _KittaSheetResult(
-                  kitta: widget.resetKitta,
-                  resetToDefault: widget.resetKitta == null,
-                ),
-              ),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                minimumSize: const Size(0, 36),
-              ),
-              child: Text(widget.resetLabel!),
-            ),
-          ],
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                  ),
-                  child: const Text('Cancel'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: _valid ? _save : null,
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                  ),
-                  child: const Text('Save'),
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -31,14 +31,18 @@ class TagChip extends StatelessWidget {
             Icon(icon, size: 11, color: fg),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: fg,
-              letterSpacing: 0.2,
-              height: 1.1,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: fg,
+                letterSpacing: 0.2,
+                height: 1.1,
+              ),
             ),
           ),
         ],
@@ -81,13 +85,17 @@ class StatusBadge extends StatelessWidget {
             Icon(icon, size: 11, color: fg),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: fg,
-              height: 1.1,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: fg,
+                height: 1.1,
+              ),
             ),
           ),
         ],
@@ -108,16 +116,20 @@ class SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Text(
-          title.toUpperCase(),
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.15,
-            color: context.appInkMuted,
+        Expanded(
+          child: Text(
+            title.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.15,
+              color: context.appInkMuted,
+            ),
           ),
         ),
-        if (trailing != null) ...[const Spacer(), trailing!],
+        if (trailing != null) ...[const SizedBox(width: 8), trailing!],
       ],
     );
   }
@@ -521,28 +533,32 @@ class SegmentedTabs extends StatelessWidget {
         children: labels.asMap().entries.map((e) {
           final active = e.key == selectedIndex;
           return Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onChanged(e.key),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                padding: const EdgeInsets.symmetric(vertical: 9),
-                decoration: BoxDecoration(
-                  color: active ? context.appSurface : Colors.transparent,
-                  borderRadius: BorderRadius.circular(9),
-                  border: active
-                      ? Border.all(color: context.appBorder)
-                      : null,
-                  boxShadow: active ? context.appCardShadow : null,
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  e.value,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                    color: active ? context.appInk : context.appInkMuted,
+            child: Semantics(
+              button: true,
+              selected: active,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChanged(e.key),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  decoration: BoxDecoration(
+                    color: active ? context.appSurface : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    border: active
+                        ? Border.all(color: context.appBorder)
+                        : null,
+                    boxShadow: active ? context.appCardShadow : null,
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    e.value,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: active ? context.appInk : context.appInkMuted,
+                    ),
                   ),
                 ),
               ),

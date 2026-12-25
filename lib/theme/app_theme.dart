@@ -33,9 +33,9 @@ extension AppColors on BuildContext {
   Color get appInk =>
       isDark ? const Color(0xFFF3F1EC) : const Color(0xFF171614);
   Color get appInkMuted =>
-      isDark ? const Color(0xFF939087) : const Color(0xFF77746C);
+      isDark ? const Color(0xFFA3A097) : const Color(0xFF67645C);
   Color get appInkLight =>
-      isDark ? const Color(0xFF55534C) : const Color(0xFFB0ADA3);
+      isDark ? const Color(0xFF7C7970) : const Color(0xFF8A877D);
 
   // Semantic
   Color get appAccent =>
@@ -62,6 +62,19 @@ extension AppColors on BuildContext {
             offset: Offset(0, 8),
           ),
         ];
+
+  /// Opaque hero gradient blending a tint of [appAccent] into [appSurface].
+  LinearGradient get appHeroGradient => LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [
+      Color.alphaBlend(
+        appAccent.withValues(alpha: isDark ? 0.22 : 0.10),
+        appSurface,
+      ),
+      appSurface,
+    ],
+  );
 }
 
 // ── Static colors (for places that can't use context, e.g. theme definitions) ──
@@ -74,8 +87,8 @@ class AppTheme {
   static const Color surfaceAlt = Color(0xFFF0EFE9);
   static const Color border = Color(0xFFE4E2DA);
   static const Color ink = Color(0xFF171614);
-  static const Color inkMuted = Color(0xFF77746C);
-  static const Color inkLight = Color(0xFFB0ADA3);
+  static const Color inkMuted = Color(0xFF67645C);
+  static const Color inkLight = Color(0xFF8A877D);
   static const Color accent = Color(0xFF3D5FE8);
   static const Color accentLight = Color(0xFFEBF0FF);
   static const Color success = Color(0xFF15803D);
@@ -91,9 +104,9 @@ class AppTheme {
   static const Color darkSurfaceAlt = Color(0xFF242422);
   static const Color darkBorder = Color(0xFF2F2F2B);
   static const Color darkInk = Color(0xFFF3F1EC);
-  static const Color darkInkMuted = Color(0xFF939087);
-  static const Color darkInkLight = Color(0xFF55534C);
-  static const Color darkAccent = Color(0xFF6E8AF5);
+  static const Color darkInkMuted = Color(0xFFA3A097);
+  static const Color darkInkLight = Color(0xFF7C7970);
+  static const Color darkAccent = Color(0xFF7B95FA);
   static const Color darkAccentLight = Color(0xFF1C2852);
   static const Color darkSuccess = Color(0xFF4CC38A);
   static const Color darkSuccessLight = Color(0xFF102A1C);
@@ -101,6 +114,20 @@ class AppTheme {
   static const Color darkErrorLight = Color(0xFF331512);
   static const Color darkWarning = Color(0xFFF0B35B);
   static const Color darkWarningLight = Color(0xFF2E210D);
+
+  static TextStyle sans({
+    double? fontSize,
+    FontWeight? fontWeight,
+    Color? color,
+    double? height,
+    double? letterSpacing,
+  }) => GoogleFonts.dmSans(
+    fontSize: fontSize,
+    fontWeight: fontWeight,
+    color: color,
+    height: height,
+    letterSpacing: letterSpacing,
+  );
 
   static final TextTheme _lightTextTheme = _buildTextTheme(ink, inkMuted);
   static final TextTheme _darkTextTheme = _buildTextTheme(darkInk, darkInkMuted);
@@ -164,32 +191,33 @@ class AppTheme {
     Color borderCol,
     Color hint,
     Color focus,
-  ) => InputDecorationTheme(
-    filled: true,
-    fillColor: fill,
-    border: OutlineInputBorder(
+  ) {
+    final baseBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide(color: borderCol),
-    ),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide(color: borderCol),
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: BorderSide(color: focus, width: 1.6),
-    ),
-    errorBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: const BorderSide(color: error),
-    ),
-    focusedErrorBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(12),
-      borderSide: const BorderSide(color: error, width: 1.6),
-    ),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-    hintStyle: GoogleFonts.dmSans(fontSize: 14, color: hint),
-  );
+    );
+    return InputDecorationTheme(
+      filled: true,
+      fillColor: fill,
+      border: baseBorder,
+      enabledBorder: baseBorder,
+      disabledBorder: baseBorder,
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: focus, width: 1.6),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: error),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: error, width: 1.6),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      hintStyle: GoogleFonts.dmSans(fontSize: 14, color: hint),
+    );
+  }
 
   static ElevatedButtonThemeData _elevatedTheme(Color bgColor, Color fgColor) =>
       ElevatedButtonThemeData(

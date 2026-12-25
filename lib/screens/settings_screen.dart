@@ -217,10 +217,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
         children: [
           // ── Security summary header ─────────────────────────────────
-          _SecuritySummaryCard(
-            isDark: context.isDark,
-            accountSummary: accountSummary,
-          ),
+          _SecuritySummaryCard(accountSummary: accountSummary),
           const SizedBox(height: 18),
 
           // ── Appearance ──────────────────────────────────────────────
@@ -277,7 +274,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       minimumSize: const Size(0, 40),
-                      textStyle: const TextStyle(
+                      textStyle: AppTheme.sans(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                       ),
@@ -298,10 +295,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: 'Biometric Lock',
                 subtitle: _biometricAvailable
                     ? (biometric
-                          ? 'App locked on background'
-                          : 'Tap to enable')
+                          ? 'Locks when you leave the app'
+                          : 'Require your fingerprint or screen lock')
                     : 'Not available on this device',
                 iconColor: context.appSuccess,
+                onTap: _biometricAvailable
+                    ? () => _toggleBiometric(!biometric)
+                    : null,
                 trailing: _biometricAvailable
                     ? Switch(value: biometric, onChanged: _toggleBiometric)
                     : Icon(
@@ -330,8 +330,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: 'IPO Alerts',
                 subtitle: notif
                     ? 'New IPOs, closing reminders, results'
-                    : 'Off',
+                    : 'Get told when IPOs open, close or publish results',
                 iconColor: context.appWarning,
+                onTap: () => _toggleNotifications(!notif),
                 trailing: Switch(
                   value: notif,
                   onChanged: _toggleNotifications,
@@ -397,26 +398,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
 // ── Security summary header ─────────────────────────────────────────────────
 class _SecuritySummaryCard extends StatelessWidget {
-  final bool isDark;
   final String accountSummary;
-  const _SecuritySummaryCard({
-    required this.isDark,
-    required this.accountSummary,
-  });
+  const _SecuritySummaryCard({required this.accountSummary});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            context.appAccent.withValues(alpha: isDark ? 0.22 : 0.10),
-            context.appSurface,
-          ],
-        ),
+        gradient: context.appHeroGradient,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: context.appBorder),
         boxShadow: context.appCardShadow,
