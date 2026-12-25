@@ -1,21 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-// ── Theme notifier (ChangeNotifier for app-wide dark/light toggle) ─────────────
+// ── Theme notifier (ChangeNotifier for app-wide theme mode) ───────────────────
 class ThemeNotifier extends ChangeNotifier {
   ThemeMode _mode;
-  ThemeNotifier(bool isDark) : _mode = isDark ? ThemeMode.dark : ThemeMode.light;
+  ThemeNotifier(this._mode);
 
   ThemeMode get mode => _mode;
-  bool get isDark => _mode == ThemeMode.dark;
 
-  void toggle() {
-    _mode = isDark ? ThemeMode.light : ThemeMode.dark;
-    notifyListeners();
-  }
-
-  void setDark(bool v) {
-    _mode = v ? ThemeMode.dark : ThemeMode.light;
+  void setMode(ThemeMode mode) {
+    if (_mode == mode) return;
+    _mode = mode;
     notifyListeners();
   }
 }

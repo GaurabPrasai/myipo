@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account.dart';
@@ -298,13 +298,23 @@ class StorageService extends ChangeNotifier {
   }
 
   // ── Settings ───────────────────────────────────────────────────────────────
-  bool get isDarkMode => _prefs.getBool(_darkModeKey) ?? false;
-  bool hasDarkModePreference() =>
-      _prefs.getBool(_darkModePreferenceSetKey) ?? false;
+  ThemeMode get themeMode {
+    if (_prefs.getBool(_darkModePreferenceSetKey) != true) {
+      return ThemeMode.system;
+    }
+    return (_prefs.getBool(_darkModeKey) ?? false)
+        ? ThemeMode.dark
+        : ThemeMode.light;
+  }
 
-  Future<void> setDarkMode(bool v) async {
-    await _prefs.setBool(_darkModeKey, v);
-    await _prefs.setBool(_darkModePreferenceSetKey, true);
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (mode == ThemeMode.system) {
+      await _prefs.remove(_darkModeKey);
+      await _prefs.remove(_darkModePreferenceSetKey);
+    } else {
+      await _prefs.setBool(_darkModeKey, mode == ThemeMode.dark);
+      await _prefs.setBool(_darkModePreferenceSetKey, true);
+    }
     notifyListeners();
   }
 

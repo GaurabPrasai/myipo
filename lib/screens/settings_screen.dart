@@ -113,10 +113,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     HapticFeedback.lightImpact();
   }
 
-  Future<void> _toggleDark(bool v) async {
+  Future<void> _selectThemeMode(ThemeMode mode) async {
     final notifier = context.read<ThemeNotifier>();
-    await widget.storage.setDarkMode(v);
-    notifier.setDark(v);
+    await widget.storage.setThemeMode(mode);
+    notifier.setMode(mode);
     HapticFeedback.lightImpact();
   }
 
@@ -190,10 +190,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await PushService.instance.setAlertsEnabled(false);
     } catch (_) {}
     await widget.storage.clearAll();
-    final systemIsDark =
-        WidgetsBinding.instance.platformDispatcher.platformBrightness ==
-            Brightness.dark;
-    themeNotifier.setDark(systemIsDark);
+    themeNotifier.setMode(ThemeMode.system);
     if (!mounted) return;
     setState(() {});
     HapticFeedback.heavyImpact();
@@ -205,7 +202,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final s = widget.storage;
-    final isDark = context.watch<ThemeNotifier>().isDark;
+    final themeMode = context.watch<ThemeNotifier>().mode;
     final notif = s.notificationsEnabled;
     final biometric = s.biometricEnabled;
     final accountCount = s.getAccounts().length;
@@ -221,7 +218,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           // ── Security summary header ─────────────────────────────────
           _SecuritySummaryCard(
-            isDark: isDark,
+            isDark: context.isDark,
             accountSummary: accountSummary,
           ),
           const SizedBox(height: 18),
@@ -231,13 +228,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: 'Appearance',
             children: [
               SettingsRow(
-                icon: isDark
+                icon: context.isDark
                     ? Icons.dark_mode_rounded
                     : Icons.light_mode_rounded,
-                title: 'Dark Mode',
-                subtitle: isDark ? 'Dark theme active' : 'Light theme active',
-                iconColor: isDark ? context.appAccent : context.appWarning,
-                trailing: Switch(value: isDark, onChanged: _toggleDark),
+                title: 'Theme',
+                subtitle: switch (themeMode) {
+                  ThemeMode.system => 'Following your phone',
+                  ThemeMode.light => 'Always light',
+                  ThemeMode.dark => 'Always dark',
+                },
+                iconColor: context.isDark
+                    ? context.appAccent
+                    : context.appWarning,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 13),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<ThemeMode>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.system,
+                        label: Text('System', maxLines: 1, softWrap: false),
+                      ),
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.light,
+                        label: Text('Light', maxLines: 1, softWrap: false),
+                      ),
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.dark,
+                        label: Text('Dark', maxLines: 1, softWrap: false),
+                      ),
+                    ],
+                    selected: {themeMode},
+                    onSelectionChanged: (selected) {
+                      if (selected.isEmpty) return;
+                      _selectThemeMode(selected.first);
+                    },
+                    style: SegmentedButton.styleFrom(
+                      backgroundColor: context.appSurfaceAlt,
+                      foregroundColor: context.appInkMuted,
+                      selectedBackgroundColor: context.appAccentLight,
+                      selectedForegroundColor: context.appAccent,
+                      side: BorderSide(color: context.appBorder),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 40),
+                      textStyle: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
