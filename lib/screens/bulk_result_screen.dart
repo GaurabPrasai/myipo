@@ -3,7 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../models/account.dart';
 import '../models/ipo.dart';
-import '../services/ipo_api_service.dart';
+import '../services/credential_store.dart';
+import '../services/result_checker.dart';
 import '../services/storage_service.dart';
 import '../services/headless_scraper.dart';
 import '../theme/app_theme.dart';
@@ -131,17 +132,25 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     final accounts = _accounts
         .where((a) => _selectedAccounts.contains(a.id))
         .toList();
-    for (final account in accounts) {
-      final result = await IpoApiService.instance.checkResult(
-        account: account,
+    final checker = ResultChecker(
+      readPassword: CredentialStore.instance.readPassword,
+    );
+    try {
+      await checker.checkAll(
+        accounts: accounts,
         ipo: _selectedIpo!,
+        onResult: (result) {
+          if (!mounted) return;
+          setState(() {
+            _results[result.accountId] = result;
+            _doneCount++;
+          });
+        },
       );
-      if (!mounted) return;
-      setState(() {
-        _results[account.id] = result;
-        _doneCount++;
-      });
+    } finally {
+      checker.close();
     }
+    if (!mounted) return;
 
     final anyAllotted = _results.values.any((r) => r.isAllotted);
     anyAllotted ? HapticFeedback.heavyImpact() : HapticFeedback.lightImpact();
@@ -515,15 +524,30 @@ class _ResultRow extends StatelessWidget {
               // Name
               Expanded(
                 flex: 3,
-                child: Text(
-                  account.name,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: context.appInk,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      account.name,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: context.appInk,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (result?.message != null)
+                      Text(
+                        result!.message!,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: result!.status == 'error'
+                              ? context.appError
+                              : context.appInkMuted,
+                        ),
+                      ),
+                  ],
                 ),
               ),
               // BOID (last 4)

@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
+import 'credential_store.dart';
 
 class StorageService {
   // Keys
@@ -43,6 +44,7 @@ class StorageService {
   }
   Future<void> deleteAccount(String id) async {
     final list = getAccounts()..removeWhere((a) => a.id == id);
+    await CredentialStore.instance.deletePassword(id);
     await _persistAccounts(list);
   }
   Future<void> reorderAccounts(List<Account> ordered) => _persistAccounts(ordered);
@@ -117,5 +119,10 @@ class StorageService {
   }
 
   // ── Clear ──────────────────────────────────────────────────────────────────
-  Future<void> clearAll() => _prefs.clear();
+  Future<void> clearAll() async {
+    for (final a in getAccounts()) {
+      await CredentialStore.instance.deletePassword(a.id);
+    }
+    await _prefs.clear();
+  }
 }

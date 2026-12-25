@@ -66,7 +66,9 @@ class IpoResult {
   final String ipoId;
   final bool isAllotted;
   final int? allottedShares;
-  final String status; // 'allotted', 'not_allotted', 'pending'
+  // 'allotted', 'not_allotted', 'not_applied', 'pending' or 'error'
+  final String status;
+  final String? message; // Why, when the status alone doesn't say it
 
   const IpoResult({
     required this.accountId,
@@ -74,6 +76,7 @@ class IpoResult {
     required this.isAllotted,
     this.allottedShares,
     required this.status,
+    this.message,
   });
 
   factory IpoResult.fromJson(Map<String, dynamic> json) => IpoResult(
@@ -82,6 +85,7 @@ class IpoResult {
         isAllotted: json['isAllotted'] as bool? ?? false,
         allottedShares: json['allottedShares'] as int?,
         status: json['status'] as String? ?? 'pending',
+        message: json['message'] as String?,
       );
 }
 
