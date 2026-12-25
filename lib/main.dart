@@ -31,17 +31,7 @@ void main() async {
   await NotificationService.instance.initialize();
 
   // Never block launch on network calls; MeroShare auth happens lazily.
-
-  // Detect system theme if user hasn't set a preference
-  bool isDarkMode = storage.isDarkMode;
-  if (!storage.hasDarkModePreference()) {
-    // Use system brightness as default
-    final brightness =
-        WidgetsBinding.instance.platformDispatcher.platformBrightness;
-    isDarkMode = brightness == Brightness.dark;
-  }
-
-  final themeNotifier = ThemeNotifier(isDarkMode);
+  final themeNotifier = ThemeNotifier(storage.themeMode);
 
   runApp(
     ChangeNotifierProvider.value(
