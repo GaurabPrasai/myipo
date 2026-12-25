@@ -1,11 +1,14 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
+import 'models/ipo.dart';
+import 'services/ipo_api_service.dart';
+import 'services/push_service.dart';
 import 'services/storage_service.dart';
 import 'services/notification_service.dart';
-import 'services/ipo_api_service.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/accounts_screen.dart';
 import 'screens/bulk_apply_screen.dart';
@@ -22,31 +25,13 @@ void main() async {
     ),
   );
   final storage = await StorageService.getInstance();
+  IpoApiService.instance.attachStorage(storage);
+  await Firebase.initializeApp();
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   await NotificationService.instance.initialize();
 
-  // NEW: Initialize the IPO API service with authentication
-  try {
-    await dotenv.load(fileName: ".env");
-    await IpoApiService.initialize();
-    // final webService = WebService();
-    // await webService.initializeHeadlessWebView();
-
-    print('IPO API Service initialized successfully');
-  } catch (e) {
-    print('IPO API Service initialization failed: $e');
-  }
-
-  // Detect system theme if user hasn't set a preference
-  bool isDarkMode = storage.isDarkMode;
-  if (!storage.hasDarkModePreference()) {
-    // Use system brightness as default
-    final brightness = MediaQueryData.fromView(
-      WidgetsBinding.instance.window.platformDispatcher.views.first,
-    ).platformBrightness;
-    isDarkMode = brightness == Brightness.dark;
-  }
-
-  final themeNotifier = ThemeNotifier(isDarkMode);
+  // Never block launch on network calls; MeroShare auth happens lazily.
+  final themeNotifier = ThemeNotifier(storage.themeMode);
 
   runApp(
     ChangeNotifierProvider.value(
@@ -68,7 +53,7 @@ class NepseIpoApp extends StatelessWidget {
       selector: (_, notifier) => notifier.mode,
       builder: (context, themeMode, _) {
         return MaterialApp(
-          title: 'NEPSE IPO',
+          title: 'myIpo',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,
           darkTheme: AppTheme.dark,
@@ -82,7 +67,19 @@ class NepseIpoApp extends StatelessWidget {
 
 class AppLockGate extends StatefulWidget {
   final StorageService storage;
-  const AppLockGate({super.key, required this.storage});
+  final Duration gracePeriod;
+  final Widget? child;
+  final Future<bool> Function()? authenticate;
+  final DateTime Function()? now;
+
+  const AppLockGate({
+    super.key,
+    required this.storage,
+    this.gracePeriod = const Duration(seconds: 30),
+    this.child,
+    this.authenticate,
+    this.now,
+  });
 
   @override
   State<AppLockGate> createState() => _AppLockGateState();
@@ -91,20 +88,24 @@ class AppLockGate extends StatefulWidget {
 class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   final _auth = LocalAuthentication();
   bool _unlocked = false;
+  bool _hasUnlockedOnce = false;
   bool _authenticating = false;
+  DateTime? _pausedAt;
   String? _error;
-  ThemeMode _lastAppliedTheme = ThemeMode.light; // ✅ Track last applied theme
+  ThemeMode _lastAppliedTheme = ThemeMode.light;
+  late final Widget _child = widget.child ?? MainShell(storage: widget.storage);
+
+  DateTime _currentTime() => (widget.now ?? DateTime.now)();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Don't call Theme.of(context) here - not safe in initState!
-    // Let didChangeDependencies handle it
     if (widget.storage.biometricEnabled) {
       _unlock();
     } else {
       _unlocked = true;
+      _hasUnlockedOnce = true;
     }
   }
 
@@ -116,12 +117,32 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused && widget.storage.biometricEnabled) {
-      setState(() => _unlocked = false);
-    } else if (state == AppLifecycleState.resumed &&
-        widget.storage.biometricEnabled &&
-        !_unlocked) {
-      _unlock();
+    if (state == AppLifecycleState.paused) {
+      if (widget.storage.biometricEnabled && _unlocked) {
+        _pausedAt ??= _currentTime();
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (!widget.storage.biometricEnabled) {
+        _pausedAt = null;
+        if (!_unlocked && mounted) {
+          setState(() {
+            _unlocked = true;
+            _hasUnlockedOnce = true;
+          });
+        }
+        return;
+      }
+      final pausedAt = _pausedAt;
+      _pausedAt = null;
+      if (_unlocked) {
+        if (pausedAt != null &&
+            _currentTime().difference(pausedAt) >= widget.gracePeriod) {
+          if (mounted) setState(() => _unlocked = false);
+          _unlock();
+        }
+      } else {
+        _unlock();
+      }
     }
   }
 
@@ -161,7 +182,10 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
 
   Future<void> _unlock() async {
     if (!widget.storage.biometricEnabled) {
-      setState(() => _unlocked = true);
+      setState(() {
+        _unlocked = true;
+        _hasUnlockedOnce = true;
+      });
       return;
     }
     if (_authenticating) return;
@@ -170,16 +194,20 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
       _error = null;
     });
     try {
-      final ok = await _auth.authenticate(
-        localizedReason: 'Unlock NEPSE IPO',
-        options: const AuthenticationOptions(
-          biometricOnly: false,
-          stickyAuth: true,
-        ),
-      );
+      final authenticator = widget.authenticate;
+      final ok = authenticator != null
+          ? await authenticator()
+          : await _auth.authenticate(
+              localizedReason: 'Unlock myIpo',
+              options: const AuthenticationOptions(
+                biometricOnly: false,
+                stickyAuth: true,
+              ),
+            );
       if (mounted) {
         setState(() {
           _unlocked = ok;
+          if (ok) _hasUnlockedOnce = true;
           _authenticating = false;
           _error = ok ? null : 'Authentication cancelled';
         });
@@ -196,56 +224,102 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (_unlocked) return MainShell(storage: widget.storage);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (_hasUnlockedOnce)
+          Offstage(
+            offstage: !_unlocked,
+            child: TickerMode(
+              enabled: _unlocked,
+              child: AbsorbPointer(
+                absorbing: !_unlocked,
+                child: _child,
+              ),
+            ),
+          ),
+        if (!_unlocked) _buildLockScreen(context),
+      ],
+    );
+  }
+
+  Widget _buildLockScreen(BuildContext context) {
+    final hasError = _error != null;
     return Scaffold(
       backgroundColor: context.appBg,
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(
-                  color: context.appSurfaceAlt,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  Icons.fingerprint_rounded,
-                  size: 38,
-                  color: context.appAccent,
-                ),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(28),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 340),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 76,
+                    height: 76,
+                    decoration: BoxDecoration(
+                      color: context.appAccentLight,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: context.appAccent.withValues(alpha: 0.16),
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.fingerprint_rounded,
+                      size: 38,
+                      color: context.appAccent,
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  Text(
+                    'App locked',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: context.appInk,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _error ?? 'Confirm your device lock to continue',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.4,
+                      fontWeight: hasError ? FontWeight.w600 : FontWeight.w400,
+                      color: hasError ? context.appError : context.appInkMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _authenticating ? null : _unlock,
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(52),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      icon: _authenticating
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.lock_open_rounded, size: 18),
+                      label: Text(_authenticating ? 'Unlocking...' : 'Unlock'),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 18),
-              Text(
-                'App locked',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: context.appInk,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _error ?? 'Confirm your device lock to continue',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: context.appInkMuted),
-              ),
-              const SizedBox(height: 22),
-              ElevatedButton.icon(
-                onPressed: _authenticating ? null : _unlock,
-                icon: _authenticating
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.lock_open_rounded, size: 18),
-                label: Text(_authenticating ? 'Unlocking...' : 'Unlock'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -262,26 +336,119 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
+  final ValueNotifier<Ipo?> _applyIpoRequest = ValueNotifier<Ipo?>(null);
+  final ValueNotifier<ResultTabRequest?> _resultTabRequest =
+      ValueNotifier<ResultTabRequest?>(null);
 
-  late final List<Widget> _screens = [
-    DashboardScreen(storage: widget.storage, onNavigate: _setIndex),
-    BulkApplyScreen(storage: widget.storage),
-    BulkResultScreen(storage: widget.storage),
-    AccountsScreen(storage: widget.storage),
-    SettingsScreen(storage: widget.storage),
-  ];
+  // Lazy-mount non-active tabs on first visit so cold start builds Overview only.
+  final List<Widget?> _tabs = List<Widget?>.filled(5, null);
+
+  Widget _buildTab(int i) => switch (i) {
+    0 => DashboardScreen(
+      storage: widget.storage,
+      onNavigate: _setIndex,
+      onOpenIpo: _openIpoForApply,
+      onOpenResult: _openResultFromDashboard,
+    ),
+    1 => BulkApplyScreen(
+      storage: widget.storage,
+      prefillIpo: _applyIpoRequest,
+    ),
+    2 => BulkResultScreen(
+      storage: widget.storage,
+      tabRequest: _resultTabRequest,
+    ),
+    3 => AccountsScreen(storage: widget.storage),
+    _ => SettingsScreen(storage: widget.storage),
+  };
+
+  Widget _ensureTab(int i) => _tabs[i] ??= _buildTab(i);
+
+  void _openIpoForApply(Ipo ipo) {
+    _applyIpoRequest.value = ipo;
+    _setIndex(1);
+  }
+
+  void _openResultFromDashboard([Ipo? ipo]) {
+    final hasVerified = widget.storage.getAccounts().any(
+          (a) => a.isVerified && a.hasCredentials && a.isActive,
+        );
+    _resultTabRequest.value = ResultTabRequest(
+      tabIndex: hasVerified ? 0 : 1,
+      guestIssueId: ipo?.id,
+      issueSymbol: ipo?.symbol,
+      companyName: ipo?.companyName,
+    );
+    _setIndex(2);
+  }
+
+  void _handlePushDeepLink(PushDeepLink link) {
+    if (!mounted) return;
+    if (link.type == 'ipo_result') {
+      final hasVerified = widget.storage.getAccounts().any(
+            (a) => a.isVerified && a.hasCredentials && a.isActive,
+          );
+      _resultTabRequest.value = ResultTabRequest(
+        tabIndex: hasVerified ? 0 : 1,
+        guestIssueId: link.issueId.isNotEmpty ? link.issueId : null,
+        issueSymbol: link.symbol.isNotEmpty ? link.symbol : null,
+      );
+      _setIndex(2);
+      return;
+    }
+
+    final open = widget.storage.getCachedOpenIpos() ?? const <Ipo>[];
+    Ipo? match;
+    for (final ipo in open) {
+      if ((link.issueId.isNotEmpty && ipo.id == link.issueId) ||
+          (link.symbol.isNotEmpty &&
+              ipo.symbol.toLowerCase() == link.symbol.toLowerCase())) {
+        match = ipo;
+        break;
+      }
+    }
+    if (match != null) {
+      _openIpoForApply(match);
+    } else {
+      _setIndex(1);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _ensureTab(0);
+    PushService.instance.initialize(onDeepLink: _handlePushDeepLink);
+  }
+
+  @override
+  void dispose() {
+    PushService.instance.dispose();
+    _applyIpoRequest.dispose();
+    _resultTabRequest.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(index: _index, children: _screens),
+      body: IndexedStack(
+        index: _index,
+        children: List<Widget>.generate(
+          5,
+          (i) => _tabs[i] ?? const SizedBox.shrink(),
+        ),
+      ),
       bottomNavigationBar: _BottomNav(current: _index, onTap: _setIndex),
     );
   }
 
   void _setIndex(int i) {
     HapticFeedback.selectionClick();
-    setState(() => _index = i);
+    setState(() {
+      _ensureTab(i);
+      _index = i;
+    });
   }
 }
 
@@ -304,55 +471,110 @@ class _BottomNav extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: context.appSurface,
-        border: Border(top: BorderSide(color: context.appBorder, width: 0.5)),
+        border: Border(
+          top: BorderSide(color: context.appBorder, width: 0.7),
+        ),
+        boxShadow: context.isDark
+            ? null
+            : const [
+                BoxShadow(
+                  color: Color(0x0A1A1917),
+                  blurRadius: 18,
+                  offset: Offset(0, -6),
+                ),
+              ],
       ),
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 56,
-          child: Row(
-            children: _items.asMap().entries.map((e) {
-              final active = current == e.key;
-              final (inactiveIcon, activeIcon, label) = e.value;
-              return Expanded(
-                child: GestureDetector(
-                  onTap: () => onTap(e.key),
-                  behavior: HitTestBehavior.opaque,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 180),
-                        transitionBuilder: (child, anim) =>
-                            ScaleTransition(scale: anim, child: child),
-                        child: Icon(
-                          active ? activeIcon : inactiveIcon,
-                          key: ValueKey(active),
-                          size: 21,
-                          color: active
-                              ? context.appAccent
-                              : context.appInkLight,
+          height: 64,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              children: _items.asMap().entries.map((e) {
+                final index = e.key;
+                final active = current == index;
+                final (inactiveIcon, activeIcon, label) = e.value;
+                return Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: active,
+                    label: label,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: () => onTap(index),
+                          borderRadius: BorderRadius.circular(16),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? context.appAccentLight
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: active
+                                    ? context.appAccent.withValues(alpha: 0.14)
+                                    : Colors.transparent,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 180),
+                                  switchInCurve: Curves.easeOut,
+                                  switchOutCurve: Curves.easeIn,
+                                  transitionBuilder: (child, anim) =>
+                                      ScaleTransition(
+                                        scale: anim,
+                                        child: FadeTransition(
+                                          opacity: anim,
+                                          child: child,
+                                        ),
+                                      ),
+                                  child: Icon(
+                                    active ? activeIcon : inactiveIcon,
+                                    key: ValueKey('$index-$active'),
+                                    size: 21,
+                                    color: active
+                                        ? context.appAccent
+                                        : context.appInkMuted,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                AnimatedDefaultTextStyle(
+                                  duration: const Duration(milliseconds: 180),
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    height: 1.1,
+                                    fontWeight: active
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: active
+                                        ? context.appAccent
+                                        : context.appInkMuted,
+                                  ),
+                                  child: Text(
+                                    label,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.fade,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      AnimatedDefaultTextStyle(
-                        duration: const Duration(milliseconds: 180),
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: active
-                              ? FontWeight.w700
-                              : FontWeight.w400,
-                          color: active
-                              ? context.appAccent
-                              : context.appInkLight,
-                        ),
-                        child: Text(label),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              );
-            }).toList(),
+                );
+              }).toList(),
+            ),
           ),
         ),
       ),

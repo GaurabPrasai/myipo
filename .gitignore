@@ -40,8 +40,20 @@ app.*.symbols
 
 # Obfuscation related
 app.*.map.json
+/build/symbols/
+
+# Release signing secrets (never commit)
+android/key.properties
+android/app/google-services.json
+**/*.jks
+**/*.keystore
+
+# Cloudflare Worker build/deps
+worker/node_modules/
+worker/.wrangler/
 
 # Android Studio will place build artifacts here
+/android/build/
 /android/app/debug
 /android/app/profile
 /android/app/release

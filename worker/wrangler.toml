@@ -1,0 +1,17 @@
+name = "myipo-api"
+main = "src/index.ts"
+compatibility_date = "2025-02-01"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[kv_namespaces]]
+binding = "MYIPO_KV"
+id = "f46d5c4fd5d8459f89cbc63934ade8d8"
+
+[vars]
+CDSC_RESULTS_URL = "https://iporesult.cdsc.com.np/result/companyShares/fileUploaded"
+ISSUES_UPSTREAM_URL = "https://sharehubnepal.com/data/api/v1/public-offering?size=100&page=1"
+CALENDAR_UPSTREAM_URL = "https://sharehubnepal.com/data/api/v1/holiday?Size=100"
+# Optional public LTP JSON endpoint (never MeroShare credentialed endpoints):
+# LTP_UPSTREAM_URL = "https://..."

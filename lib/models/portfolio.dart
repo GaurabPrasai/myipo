@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 /// A record of one allotted IPO across one account — user tracks if they sold it
 class AllotedTrade {
   final String id;
