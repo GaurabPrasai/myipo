@@ -23,6 +23,7 @@ dependencies:
   dio_cookie_manager: ^3.4.0
   cookie_jar: ^4.0.9
   flutter_inappwebview: ^6.1.5
+  flutter_secure_storage: ^11.2.0
 
 dev_dependencies:
   flutter_test:

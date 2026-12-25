@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/account.dart';
+import '../services/credential_store.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/account_form_sheet.dart';
@@ -40,6 +41,8 @@ class _AccountsScreenState extends State<AccountsScreen>
   }
 
   Future<void> _delete(Account account) async {
+    // Kept in memory only, so Undo can bring the password back too.
+    final password = await CredentialStore.instance.readPassword(account.id);
     await widget.storage.deleteAccount(account.id);
     _reload();
     if (!mounted) return;
@@ -47,7 +50,13 @@ class _AccountsScreenState extends State<AccountsScreen>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text('${account.name} removed'),
       action: SnackBarAction(label: 'Undo', textColor: Colors.white,
-        onPressed: () async { await widget.storage.saveAccount(account); _reload(); }),
+        onPressed: () async {
+          await widget.storage.saveAccount(account);
+          if (password != null) {
+            await CredentialStore.instance.savePassword(account.id, password);
+          }
+          _reload();
+        }),
     ));
   }
 

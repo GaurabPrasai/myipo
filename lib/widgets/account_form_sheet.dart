@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 import '../models/account.dart';
+import '../services/credential_store.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 
@@ -21,9 +22,12 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   late final TextEditingController _boid;
   late final TextEditingController _crn;
   late final TextEditingController _pin;
+  final _password = TextEditingController();
   String _bankId = '';
   bool _saving = false;
   bool _showPin = false;
+  bool _showPassword = false;
+  bool _hasPassword = false;
   bool _autoValidate = false;
 
   bool get _isEdit => widget.account != null;
@@ -61,6 +65,11 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     _crn     = TextEditingController(text: a?.crn     ?? '');
     _pin     = TextEditingController(text: a?.pin     ?? '');
     _bankId  = a?.bankId ?? '';
+    if (a != null) {
+      CredentialStore.instance.readPassword(a.id).then((saved) {
+        if (mounted) setState(() => _hasPassword = saved != null);
+      });
+    }
     // Trigger rebuild when BOID length changes (for live counter)
     _boid.addListener(() => setState(() {}));
   }
@@ -71,6 +80,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     _boid.dispose();
     _crn.dispose();
     _pin.dispose();
+    _password.dispose();
     super.dispose();
   }
 
@@ -97,6 +107,19 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       bankId:  _bankId,
     );
     await widget.storage.saveAccount(account);
+    if (_password.text.isNotEmpty) {
+      try {
+        await CredentialStore.instance
+            .savePassword(account.id, _password.text);
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save the password')),
+        );
+        return;
+      }
+    }
     if (mounted) Navigator.pop(context, account);
   }
 
@@ -226,12 +249,13 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                       letterSpacing: 1.5,
                     ),
                     decoration: const InputDecoration(
-                      hintText: '1234567890123456',
+                      hintText: '1301234567890123',
                       counterText: '',
                     ),
                     validator: (v) {
                       if ((v ?? '').isEmpty) return 'BOID is required';
                       if (v!.length != 16) return 'BOID must be exactly 16 digits';
+                      if (!v.startsWith('130')) return 'BOID must start with 130';
                       return null;
                     },
                   ),
@@ -301,6 +325,41 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     },
                   ),
                 ],
+              ),
+              const SizedBox(height: 14),
+
+              // ── MeroShare password ─────────────────────────────────
+              Text(
+                'MeroShare Password',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: context.appInk),
+              ),
+              const SizedBox(height: 6),
+              TextFormField(
+                controller: _password,
+                obscureText: !_showPassword,
+                autocorrect: false,
+                enableSuggestions: false,
+                style: TextStyle(fontSize: 14, color: context.appInk),
+                decoration: InputDecoration(
+                  hintText: _hasPassword
+                      ? 'Saved. Type to replace it'
+                      : 'Needed to check results',
+                  helperText: 'Encrypted on this device',
+                  suffixIcon: IconButton(
+                    icon: Icon(
+                      _showPassword
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      size: 18,
+                      color: context.appInkMuted,
+                    ),
+                    onPressed: () =>
+                        setState(() => _showPassword = !_showPassword),
+                  ),
+                ),
               ),
               const SizedBox(height: 14),
 
