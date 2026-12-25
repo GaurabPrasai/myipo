@@ -4,8 +4,8 @@ import '../models/ipo.dart';
 import '../theme/app_theme.dart';
 import 'shared_widgets.dart';
 
-/// Accounts whose check gave no allotment decision, either because they never
-/// applied or because the check failed, grouped with a total for each group.
+/// Accounts whose check gave no allotment decision, because they never applied,
+/// the result is not out yet or the check failed, grouped with a total for each group.
 class UndecidedResults extends StatelessWidget {
   final List<Account> accounts;
   final Map<String, IpoResult> results;
@@ -24,6 +24,12 @@ class UndecidedResults extends StatelessWidget {
           context,
           IpoOutcome.didNotApply,
           'Did not apply',
+          context.appInkMuted,
+        ),
+        _group(
+          context,
+          IpoOutcome.pending,
+          'Result pending',
           context.appInkMuted,
         ),
         _group(

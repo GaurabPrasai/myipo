@@ -10,6 +10,7 @@ import 'package:myipo/screens/bulk_result_screen.dart';
 import 'package:myipo/services/headless_scraper.dart';
 import 'package:myipo/services/ipo_api_service.dart';
 import 'package:myipo/services/storage_service.dart';
+import 'package:myipo/widgets/undecided_results.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Answers every scraper call with one published IPO.
@@ -124,7 +125,8 @@ void main() {
     expect(outcome('not_allotted'), IpoOutcome.notAllotted);
     expect(outcome('not_applied'), IpoOutcome.didNotApply);
     expect(outcome('error'), IpoOutcome.checkFailed);
-    expect(outcome('pending'), IpoOutcome.checkFailed);
+    expect(outcome('pending'), IpoOutcome.pending);
+    expect(outcome('something new'), IpoOutcome.checkFailed);
   });
 
   testWidgets('an allotted account shows its shares', (tester) async {
@@ -168,6 +170,38 @@ void main() {
       expect(find.textContaining('Not allotted'), findsNothing);
     });
   }
+
+  testWidgets('a pending result gets its own group', (tester) async {
+    const account = Account(
+      id: 'a',
+      name: 'Person',
+      boid: '0000000000000000',
+      crn: 'crn',
+      pin: '1234',
+      bankId: '1',
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Material(
+          child: UndecidedResults(
+            accounts: [account],
+            results: {
+              'a': IpoResult(
+                accountId: 'a',
+                ipoId: '1',
+                isAllotted: false,
+                status: 'pending',
+              ),
+            },
+          ),
+        ),
+      ),
+    );
+
+    expect(_groupTotal('RESULT PENDING', '1'), findsOneWidget);
+    expect(find.text('Result pending'), findsOneWidget);
+    expect(find.text('CHECK FAILED'), findsNothing);
+  });
 
   testWidgets('a mixed check totals each outcome separately', (tester) async {
     await _check(tester, [

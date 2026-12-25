@@ -458,6 +458,7 @@ class _ResultRow extends StatelessWidget {
     } else {
       final (label, color) = switch (result!.outcome) {
         IpoOutcome.didNotApply => ('Did not apply', context.appInkMuted),
+        IpoOutcome.pending => ('Result pending', context.appInkMuted),
         IpoOutcome.checkFailed => ('Check failed', context.appWarning),
         _ => ('Not allotted', context.appError),
       };

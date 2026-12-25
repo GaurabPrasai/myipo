@@ -62,14 +62,14 @@ class Ipo {
 }
 
 /// What a result check told us about one account.
-enum IpoOutcome { allotted, notAllotted, didNotApply, checkFailed }
+enum IpoOutcome { allotted, notAllotted, didNotApply, pending, checkFailed }
 
 class IpoResult {
   final String accountId;
   final String ipoId;
   final bool isAllotted;
   final int? allottedShares;
-  final String status; // 'allotted', 'not_allotted', 'not_applied', 'error'
+  final String status; // 'allotted', 'not_allotted', 'not_applied', 'pending', 'error'
 
   const IpoResult({
     required this.accountId,
@@ -85,6 +85,7 @@ class IpoResult {
         'allotted' => IpoOutcome.allotted,
         'not_allotted' => IpoOutcome.notAllotted,
         'not_applied' => IpoOutcome.didNotApply,
+        'pending' => IpoOutcome.pending,
         _ => IpoOutcome.checkFailed,
       };
 
