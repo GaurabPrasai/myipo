@@ -1373,8 +1373,7 @@ class _ApplySummary extends StatelessWidget {
                   style: TextButton.styleFrom(
                     foregroundColor: context.appWarning,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(0, 32),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    minimumSize: const Size(48, 48),
                   ),
                   child: const Text(
                     'Retry Failed',
@@ -1578,7 +1577,7 @@ class _JournalBanner extends StatelessWidget {
                     Text(
                       'UNFINISHED RUN',
                       style: TextStyle(
-                        fontSize: 10,
+                        fontSize: 11,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.7,
                         color: context.appAccent,
@@ -1741,38 +1740,41 @@ class _KittaCard extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Column(
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              '$kitta',
-                              style: TextStyle(
-                                fontSize: 26,
-                                fontWeight: FontWeight.w800,
-                                height: 1.1,
-                                color: context.appInk,
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                '$kitta',
+                                style: TextStyle(
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.1,
+                                  color: context.appInk,
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              'units each',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: context.appInkMuted,
-                              ),
-                            ),
-                            if (enabled) ...[
                               const SizedBox(width: 5),
-                              Icon(
-                                Icons.edit_rounded,
-                                size: 12,
-                                color: context.appInkMuted,
+                              Text(
+                                'units each',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: context.appInkMuted,
+                                ),
                               ),
+                              if (enabled) ...[
+                                const SizedBox(width: 5),
+                                Icon(
+                                  Icons.edit_rounded,
+                                  size: 12,
+                                  color: context.appInkMuted,
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                         const SizedBox(height: 3),
                         Text(
@@ -1959,7 +1961,7 @@ class _IpoSelector extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       !ipo.datesConfirmed
-                          ? 'Dates TBA'
+                          ? 'Dates not announced'
                           : open
                           ? 'Closes ${fmt.format(ipo.closeDate)}'
                           : 'Closed ${fmt.format(ipo.closeDate)}',
@@ -1978,7 +1980,7 @@ class _IpoSelector extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   TagChip(
-                    label: open ? ipo.type.replaceAll('_', ' ') : 'Closed',
+                    label: open ? issueTypeLabel(ipo.type) : 'Closed',
                     color: tagColor,
                     bgColor: tagBg,
                   ),
@@ -1987,7 +1989,7 @@ class _IpoSelector extends StatelessWidget {
                     Text(
                       ipo.daysLeft <= 0 ? 'Closes today' : 'Closing soon',
                       style: TextStyle(
-                        fontSize: 10,
+                        fontSize: 11,
                         fontWeight: FontWeight.w700,
                         color: context.appWarning,
                       ),
@@ -2270,7 +2272,7 @@ class _AccountApplyTile extends StatelessWidget {
       return Text(
         'Queued',
         style: TextStyle(
-          fontSize: 10,
+          fontSize: 11,
           fontWeight: FontWeight.w700,
           color: context.appInkMuted,
         ),
@@ -2376,7 +2378,7 @@ class _KittaChip extends StatelessWidget {
                 Text(
                   'custom',
                   style: TextStyle(
-                    fontSize: 10,
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: fg,
                   ),
@@ -2528,15 +2530,19 @@ class _BottomBar extends StatelessWidget {
           if (selectedCount > 0) ...[
             Row(
               children: [
-                Text(
-                  '$selectedCount account${selectedCount == 1 ? '' : 's'} selected',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: context.appInkMuted,
+                Expanded(
+                  child: Text(
+                    '$selectedCount account${selectedCount == 1 ? '' : 's'} selected',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: context.appInkMuted,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 Text(
                   '${_money(totalInvestment)} total',
                   style: TextStyle(
@@ -2677,7 +2683,7 @@ class _ConfirmSheet extends StatelessWidget {
                               const SizedBox(height: 8),
                               _ConfirmRow(
                                 label: 'Type',
-                                value: ipo.type.replaceAll('_', ' '),
+                                value: issueTypeLabel(ipo.type),
                               ),
                               const SizedBox(height: 8),
                               _ConfirmRow(

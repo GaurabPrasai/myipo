@@ -315,7 +315,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   Text(
                     _dashHeaderDateFmt.format(now).toUpperCase(),
                     style: TextStyle(
-                      fontSize: 10.5,
+                      fontSize: 11,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 1.0,
                       color: context.appInkMuted,
@@ -387,25 +387,28 @@ class _DashboardScreenState extends State<DashboardScreen>
                     if (account == null) ...[
                       NoticeBanner(
                         icon: Icons.person_add_alt_1_rounded,
-                        title: 'No verified account yet',
-                        message:
-                            'Add and verify a MeroShare account to sync live open IPOs.',
+                        title: widget.storage.getAccounts().isNotEmpty
+                            ? 'Verify your MeroShare account to see live IPOs'
+                            : 'Add a MeroShare account to see live IPOs',
                         action: TextButton(
                           onPressed: () => widget.onNavigate(3),
                           style: TextButton.styleFrom(
                             foregroundColor: context.appAccent,
-                            minimumSize: const Size(44, 40),
+                            minimumSize: const Size(48, 48),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
                               vertical: 8,
                             ),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             textStyle: AppTheme.sans(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          child: const Text('Add'),
+                          child: Text(
+                            widget.storage.getAccounts().isNotEmpty
+                                ? 'Verify account'
+                                : 'Add account',
+                          ),
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -423,12 +426,11 @@ class _DashboardScreenState extends State<DashboardScreen>
                               : () => _fetch(isRefresh: true),
                           style: TextButton.styleFrom(
                             foregroundColor: context.appError,
-                            minimumSize: const Size(44, 40),
+                            minimumSize: const Size(48, 48),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
                               vertical: 8,
                             ),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             textStyle: AppTheme.sans(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -512,9 +514,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 () => _showAllUpcoming = !_showAllUpcoming,
                               ),
                               child: Text(
-                                _showAllUpcoming
-                                    ? 'Show fewer'
-                                    : 'Show all ${upcomingIpos.length} upcoming',
+                                _showAllUpcoming ? 'Show fewer' : 'Show all',
                               ),
                             ),
                           ),
@@ -596,8 +596,6 @@ String _symbolFor(Ipo ipo) {
   return words.take(4).map((w) => w[0]).join().toUpperCase();
 }
 
-String _typeLabel(String type) => type.replaceAll('_', ' ');
-
 String _cleanName(String name) =>
     name.trim().replaceAll(RegExp(r'\s+'), ' ');
 
@@ -672,7 +670,7 @@ class _PortfolioHeroCard extends StatelessWidget {
                           ),
                           const Spacer(),
                           Text(
-                            'Add',
+                            'Add trade',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -700,7 +698,7 @@ class _PortfolioHeroCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Add shares you were allotted to see your profit and return here.',
+                        'Add allotted shares to see your profit.',
                         style: TextStyle(
                           fontSize: 12.5,
                           height: 1.4,
@@ -888,29 +886,23 @@ class _UpcomingIpoCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    StatusBadge(
-                      label: ipo.datesConfirmed
-                          ? 'Opens $openText'
-                          : 'Dates TBA',
-                      type: StatusType.warning,
-                      icon: Icons.event_outlined,
-                    ),
-                    TagChip(
-                      label: _typeLabel(ipo.type),
-                      color: context.appInkMuted,
-                      bgColor: context.appSurfaceAlt,
-                    ),
-                    if (ipo.datesConfirmed)
-                      TagChip(
-                        label: 'Closes $closeText',
-                        color: context.appInkMuted,
-                        bgColor: context.appSurfaceAlt,
-                      ),
-                  ],
+                StatusBadge(
+                  label: ipo.datesConfirmed
+                      ? 'Opens $openText'
+                      : 'Dates not announced',
+                  type: StatusType.warning,
+                  icon: Icons.event_outlined,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  ipo.datesConfirmed
+                      ? '${issueTypeLabel(ipo.type)} · closes $closeText'
+                      : issueTypeLabel(ipo.type),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.appInkMuted,
+                    height: 1.35,
+                  ),
                 ),
               ],
             ),
@@ -935,7 +927,7 @@ class _IpoCard extends StatelessWidget {
     final String urgencyLabel;
     final StatusType urgencyType;
     if (!hasDates) {
-      urgencyLabel = 'Open · Dates TBA';
+      urgencyLabel = 'Open';
       urgencyType = StatusType.info;
     } else if (!urgent) {
       urgencyLabel = '$daysLeft days left';
@@ -997,32 +989,21 @@ class _IpoCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        StatusBadge(
-                          label: urgencyLabel,
-                          type: urgencyType,
-                          icon: Icons.schedule_rounded,
-                        ),
-                        TagChip(
-                          label: _typeLabel(ipo.type),
-                          color: context.appAccent,
-                          bgColor: context.appAccentLight,
-                        ),
-                        TagChip(
-                          label: 'Rs. ${_formatPrice(ipo.sharePrice)}',
-                          color: context.appInk,
-                          bgColor: context.appSurfaceAlt,
-                        ),
-                        TagChip(
-                          label: 'Min Rs. ${fmt.format(ipo.minInvestment)}',
-                          color: context.appInkMuted,
-                          bgColor: context.appSurfaceAlt,
-                        ),
-                      ],
+                    const SizedBox(height: 6),
+                    StatusBadge(
+                      label: urgencyLabel,
+                      type: urgencyType,
+                      icon: Icons.schedule_rounded,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${issueTypeLabel(ipo.type)} · Rs. ${_formatPrice(ipo.sharePrice)} · min Rs. ${fmt.format(ipo.minInvestment)}'
+                      '${hasDates ? '' : ' · dates not announced'}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.appInkMuted,
+                        height: 1.35,
+                      ),
                     ),
                   ],
                 ),
@@ -1147,21 +1128,19 @@ class _ResultCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    TagChip(
-                      label: _typeLabel(ipo.type),
-                      color: context.appInkMuted,
-                      bgColor: context.appSurfaceAlt,
-                    ),
-                    StatusBadge(
-                      label: 'Result announced',
-                      type: StatusType.success,
-                      icon: Icons.check_circle_rounded,
-                    ),
-                  ],
+                const StatusBadge(
+                  label: 'Result announced',
+                  type: StatusType.success,
+                  icon: Icons.check_circle_rounded,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  issueTypeLabel(ipo.type),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.appInkMuted,
+                    height: 1.35,
+                  ),
                 ),
               ],
             ),

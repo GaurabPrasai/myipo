@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -749,15 +751,26 @@ class _TradeFormSheet extends StatefulWidget {
 
 class _TradeFormSheetState extends State<_TradeFormSheet> {
   final _formKey = GlobalKey<FormState>();
+  final _companyKey = GlobalKey<FormFieldState<String>>();
+  final _symbolKey = GlobalKey<FormFieldState<String>>();
+  final _sharesKey = GlobalKey<FormFieldState<String>>();
+  final _priceKey = GlobalKey<FormFieldState<String>>();
+  final _dateKey = GlobalKey();
   final _company = TextEditingController();
   final _symbol = TextEditingController();
   final _shares = TextEditingController();
   final _price = TextEditingController();
+  final _companyFocus = FocusNode();
+  final _symbolFocus = FocusNode();
+  final _sharesFocus = FocusNode();
+  final _priceFocus = FocusNode();
   late final List<Account> _accounts;
   String _accountId = '';
   String _accountName = '';
   String _ipoType = 'IPO';
-  DateTime _date = DateTime.now();
+  DateTime? _date;
+  bool _autoValidate = false;
+  bool _dateError = false;
   bool _saving = false;
   String? _error;
 
@@ -785,12 +798,61 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
     _symbol.dispose();
     _shares.dispose();
     _price.dispose();
+    _companyFocus.dispose();
+    _symbolFocus.dispose();
+    _sharesFocus.dispose();
+    _priceFocus.dispose();
     super.dispose();
+  }
+
+  (BuildContext?, FocusNode?) _firstInvalidTarget(
+    Set<FormFieldState<dynamic>> invalid,
+  ) {
+    final ordered = [
+      (_companyKey, _companyFocus),
+      (_symbolKey, _symbolFocus),
+      (_sharesKey, _sharesFocus),
+      (_priceKey, _priceFocus),
+    ];
+    for (final (key, focus) in ordered) {
+      final state = key.currentState;
+      if (state != null && invalid.contains(state)) {
+        return (state.context, focus);
+      }
+    }
+    if (invalid.isNotEmpty) {
+      return (invalid.first.context, null);
+    }
+    return (_dateKey.currentContext, null);
   }
 
   Future<void> _save() async {
     if (_saving) return;
-    if (!_formKey.currentState!.validate()) {
+    setState(() {
+      _autoValidate = true;
+      _dateError = _date == null;
+      _error = null;
+    });
+    final invalid = _formKey.currentState!.validateGranularly();
+    final selectedDate = _date;
+    if (invalid.isNotEmpty || selectedDate == null) {
+      HapticFeedback.lightImpact();
+      final (targetContext, targetFocus) = _firstInvalidTarget(invalid);
+      if (targetFocus != null) {
+        targetFocus.requestFocus();
+      } else {
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
+      if (targetContext != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            targetContext,
+            alignment: 0.2,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
+          ),
+        );
+      }
       return;
     }
     setState(() {
@@ -807,7 +869,7 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
       ipoType: _ipoType,
       sharesAllotted: int.parse(_shares.text.trim()),
       issuePrice: double.parse(_price.text.trim()),
-      allotedDate: _date,
+      allotedDate: selectedDate,
     );
     var saved = false;
     try {
@@ -831,7 +893,10 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
   Widget build(BuildContext context) {
     final vi = MediaQuery.viewInsetsOf(context).bottom;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final dateText = DateFormat('MMM d, yyyy').format(_date);
+    final selectedDate = _date;
+    final dateText = selectedDate == null
+        ? 'Choose date'
+        : _portfolioDateFmt.format(selectedDate);
     return Container(
       decoration: BoxDecoration(
         color: context.appSurface,
@@ -845,6 +910,9 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
       ),
       child: Form(
         key: _formKey,
+        autovalidateMode: _autoValidate
+            ? AutovalidateMode.onUserInteraction
+            : AutovalidateMode.disabled,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -868,26 +936,13 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Add Allotted Trade',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: context.appInk,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Track an IPO, FPO or right share allotment',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: context.appInkMuted,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      'Add Allotted Trade',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: context.appInk,
+                      ),
                     ),
                   ),
                 ],
@@ -895,9 +950,10 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
               const SizedBox(height: 20),
 
               _SheetField(
+                fieldKey: _companyKey,
+                focusNode: _companyFocus,
                 label: 'Company Name',
                 ctrl: _company,
-                hint: 'e.g. Himalayan Power Partner Ltd.',
                 cap: TextCapitalization.words,
                 textInputAction: TextInputAction.next,
                 validator: (v) =>
@@ -910,6 +966,8 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                 children: [
                   Expanded(
                     child: _SheetField(
+                      fieldKey: _symbolKey,
+                      focusNode: _symbolFocus,
                       label: 'Symbol',
                       ctrl: _symbol,
                       hint: 'e.g. HPL',
@@ -941,6 +999,8 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                                   value: e.key,
                                   child: Text(
                                     e.value,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 13,
                                       color: context.appInk,
@@ -964,9 +1024,10 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                 children: [
                   Expanded(
                     child: _SheetField(
+                      fieldKey: _sharesKey,
+                      focusNode: _sharesFocus,
                       label: 'Shares',
                       ctrl: _shares,
-                      hint: '10',
                       type: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                       textInputAction: TextInputAction.next,
@@ -982,9 +1043,10 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: _SheetField(
+                      fieldKey: _priceKey,
+                      focusNode: _priceFocus,
                       label: 'Issue Price (Rs.)',
                       ctrl: _price,
-                      hint: '100',
                       type: const TextInputType.numberWithOptions(decimal: true),
                       inputFormatters: [
                         FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
@@ -1060,21 +1122,30 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
 
               // Date picker
               Column(
+                key: _dateKey,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const _FieldLabel(text: 'Allotment Date'),
                   const SizedBox(height: 6),
                   _DateSelectorTile(
                     dateText: dateText,
+                    isPlaceholder: selectedDate == null,
+                    errorText: (_dateError && selectedDate == null)
+                        ? 'Choose the allotment date'
+                        : null,
                     onTap: () async {
+                      final now = DateTime.now();
                       final d = await showDatePicker(
                         context: context,
-                        initialDate: _date,
+                        initialDate: _date ?? now,
                         firstDate: DateTime(2010),
-                        lastDate: DateTime.now(),
+                        lastDate: now,
                       );
                       if (d != null && mounted) {
-                        setState(() => _date = d);
+                        setState(() {
+                          _date = d;
+                          _dateError = false;
+                        });
                       }
                     },
                   ),
@@ -1398,56 +1469,86 @@ class _SellSheetState extends State<_SellSheet> {
 
 class _DateSelectorTile extends StatelessWidget {
   final String dateText;
+  final bool isPlaceholder;
+  final String? errorText;
   final VoidCallback onTap;
-  const _DateSelectorTile({required this.dateText, required this.onTap});
+  const _DateSelectorTile({
+    required this.dateText,
+    this.isPlaceholder = false,
+    this.errorText,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(12);
-    return Semantics(
-      button: true,
-      child: Material(
-        color: context.appSurfaceAlt,
-        borderRadius: radius,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: radius,
-          child: Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 14,
-            ),
-            decoration: BoxDecoration(
+    final err = errorText;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          button: true,
+          child: Material(
+            color: context.appSurfaceAlt,
+            borderRadius: radius,
+            child: InkWell(
+              onTap: onTap,
               borderRadius: radius,
-              border: Border.all(color: context.appBorder),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.calendar_today_outlined,
-                  size: 16,
-                  color: context.appInkMuted,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 14,
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    dateText,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: context.appInk,
-                    ),
+                decoration: BoxDecoration(
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: err != null ? context.appError : context.appBorder,
                   ),
                 ),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 18,
-                  color: context.appInkLight,
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.calendar_today_outlined,
+                      size: 16,
+                      color: context.appInkMuted,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        dateText,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: isPlaceholder
+                              ? context.appInkMuted
+                              : context.appInk,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: context.appInkLight,
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
-      ),
+        if (err != null) ...[
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(left: 12),
+            child: Text(
+              err,
+              style: TextStyle(
+                fontSize: 12,
+                color: context.appError,
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -1470,6 +1571,8 @@ class _FieldLabel extends StatelessWidget {
 }
 
 class _SheetField extends StatelessWidget {
+  final Key? fieldKey;
+  final FocusNode? focusNode;
   final String label;
   final TextEditingController ctrl;
   final String? hint;
@@ -1479,6 +1582,8 @@ class _SheetField extends StatelessWidget {
   final TextInputAction? textInputAction;
   final String? Function(String?)? validator;
   const _SheetField({
+    this.fieldKey,
+    this.focusNode,
     required this.label,
     required this.ctrl,
     this.hint,
@@ -1497,6 +1602,8 @@ class _SheetField extends StatelessWidget {
         _FieldLabel(text: label),
         const SizedBox(height: 6),
         TextFormField(
+          key: fieldKey,
+          focusNode: focusNode,
           controller: ctrl,
           keyboardType: type,
           textCapitalization: cap,
@@ -1504,7 +1611,10 @@ class _SheetField extends StatelessWidget {
           textInputAction: textInputAction,
           style: TextStyle(fontSize: 14, color: context.appInk),
           validator: validator,
-          decoration: InputDecoration(hintText: hint),
+          decoration: InputDecoration(
+            hintText: hint,
+            errorMaxLines: 2,
+          ),
         ),
       ],
     );

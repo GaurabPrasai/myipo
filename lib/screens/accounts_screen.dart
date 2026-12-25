@@ -261,7 +261,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               action: ElevatedButton.icon(
                 onPressed: () => _openForm(),
                 icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add Account'),
+                label: const Text('Add account'),
               ),
             ),
             const SizedBox(height: 8),

@@ -1,6 +1,21 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
+/// Maps a raw issue type string to a human-friendly display label.
+String issueTypeLabel(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  final normalized = trimmed.toUpperCase().replaceAll(RegExp(r'[\s_]+'), '_');
+  return switch (normalized) {
+    'IPO' => 'IPO',
+    'FPO' => 'FPO',
+    'RIGHT' || 'RIGHT_SHARE' => 'Right share',
+    'DEBENTURE' => 'Debenture',
+    'MUTUAL_FUND' => 'Mutual fund',
+    _ => trimmed,
+  };
+}
+
 // ── Tag chip ──────────────────────────────────────────────────────────────────
 class TagChip extends StatelessWidget {
   final String label;
@@ -421,7 +436,7 @@ class NoticeBanner extends StatelessWidget {
 
   const NoticeBanner({
     super.key,
-    required this.message,
+    this.message = '',
     this.title,
     this.icon,
     this.color,
@@ -433,6 +448,7 @@ class NoticeBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = color ?? context.appAccent;
     final bg = background ?? context.appAccentLight;
+    final hasMessage = message.trim().isNotEmpty;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -441,13 +457,16 @@ class NoticeBanner extends StatelessWidget {
         border: Border.all(color: fg.withValues(alpha: 0.22)),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: action != null && !hasMessage
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
         children: [
           Icon(icon ?? Icons.info_outline_rounded, size: 17, color: fg),
           const SizedBox(width: 9),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 if (title != null) ...[
                   Text(
@@ -458,17 +477,18 @@ class NoticeBanner extends StatelessWidget {
                       color: fg,
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  if (hasMessage) const SizedBox(height: 2),
                 ],
-                Text(
-                  message,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.35,
-                    fontWeight: FontWeight.w500,
-                    color: fg,
+                if (hasMessage)
+                  Text(
+                    message,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.35,
+                      fontWeight: FontWeight.w500,
+                      color: fg,
+                    ),
                   ),
-                ),
               ],
             ),
           ),

@@ -82,7 +82,7 @@ void main() {
   );
 
   testWidgets(
-    'Portfolio Add sheet validates zero shares and saves decimal issue price without accounts',
+    'Portfolio Add sheet validates zero shares and missing date and saves decimal issue price without accounts',
     (tester) async {
       _setSmallViewport(tester);
       final storage = await _createTestStorage();
@@ -99,7 +99,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Add Allotted Trade'), findsOneWidget);
+      expect(
+        find.text('Track an IPO, FPO or right share allotment'),
+        findsNothing,
+      );
       expect(find.text('Account (optional)'), findsNothing);
+      expect(find.text('Choose date'), findsOneWidget);
 
       await tester.enterText(
         find.byType(TextFormField).at(0),
@@ -115,12 +120,37 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Enter a whole number above 0'), findsOneWidget);
+      expect(find.text('Choose the allotment date'), findsOneWidget);
       expect(storage.getTrades(), isEmpty);
       expect(find.text('Add Allotted Trade'), findsOneWidget);
 
       await tester.ensureVisible(find.byType(TextFormField).at(2));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).at(2), '10');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Enter a whole number above 0'), findsNothing);
+
+      await tester.ensureVisible(find.text('Save Trade'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save Trade'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Choose the allotment date'), findsOneWidget);
+      expect(storage.getTrades(), isEmpty);
+      expect(find.text('Add Allotted Trade'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Choose date'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose date'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Choose date'), findsNothing);
+      expect(find.text('Choose the allotment date'), findsNothing);
+
       await tester.ensureVisible(find.text('Save Trade'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Save Trade'));

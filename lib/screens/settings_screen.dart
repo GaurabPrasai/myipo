@@ -155,7 +155,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(
-              'Clear',
+              'Clear all data',
               style: TextStyle(color: ctx.appError),
             ),
           ),
@@ -310,13 +310,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         color: context.appInkLight,
                       ),
               ),
-              const FlatDivider(indent: 64),
-              SettingsRow(
-                icon: Icons.lock_outline_rounded,
-                title: 'Data Storage',
-                subtitle: 'Credentials are encrypted on-device only',
-                iconColor: context.appAccent,
-              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -328,9 +321,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SettingsRow(
                 icon: Icons.notifications_outlined,
                 title: 'IPO Alerts',
-                subtitle: notif
-                    ? 'New IPOs, closing reminders, results'
-                    : 'Get told when IPOs open, close or publish results',
+                subtitle: 'Openings, closings and results',
                 iconColor: context.appWarning,
                 onTap: () => _toggleNotifications(!notif),
                 trailing: Switch(
@@ -435,7 +426,7 @@ class _SecuritySummaryCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Local-first security',
+                  'Saved on this phone, sent only to MeroShare',
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
@@ -444,7 +435,7 @@ class _SecuritySummaryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '$accountSummary · encrypted on this device',
+                  accountSummary,
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.35,

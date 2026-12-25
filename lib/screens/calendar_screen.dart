@@ -29,7 +29,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     ('all', 'All'),
     ('ipo', 'IPOs'),
     ('holiday', 'Holidays'),
-    ('agm', 'AGM / Book Close'),
+    ('agm', 'Meetings / Book close'),
     ('lock_in', 'Lock-in'),
   ];
 
@@ -157,37 +157,23 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   32 + MediaQuery.paddingOf(context).bottom,
                 ),
                 children: [
-                  SizedBox(
-                    height: 38,
-                    child: ListView.separated(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      scrollDirection: Axis.horizontal,
-                      itemCount: _filters.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (context, i) {
-                        final (value, label) = _filters[i];
-                        final selected = _filter == value;
-                        return ChoiceChip(
-                          label: Text(label),
-                          selected: selected,
-                          showCheckmark: false,
-                          onSelected: (_) => setState(() => _filter = value),
-                          selectedColor: context.appAccentLight,
-                          backgroundColor: context.appSurface,
-                          side: BorderSide(
-                            color: selected
-                                ? context.appAccent
-                                : context.appBorder,
-                          ),
-                          labelStyle: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: selected
-                                ? context.appAccent
-                                : context.appInkMuted,
-                          ),
-                        );
-                      },
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Row(
+                        children: [
+                          for (int i = 0; i < _filters.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 8),
+                            _buildFilterChip(
+                              context,
+                              _filters[i].$1,
+                              _filters[i].$2,
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
                   Padding(
@@ -243,6 +229,45 @@ class _CalendarScreenState extends State<CalendarScreen> {
       ),
     );
   }
+
+  Widget _buildFilterChip(BuildContext context, String value, String label) {
+    final selected = _filter == value;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      materialTapTargetSize: MaterialTapTargetSize.padded,
+      onSelected: (_) => setState(() => _filter = value),
+      selectedColor: context.appAccentLight,
+      backgroundColor: context.appSurface,
+      side: BorderSide(
+        color: selected ? context.appAccent : context.appBorder,
+      ),
+      labelStyle: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: selected ? context.appAccent : context.appInkMuted,
+      ),
+    );
+  }
+}
+
+String _formatEventDescription(String raw) {
+  var out = raw.trim();
+  if (out.isEmpty) return out;
+  out = out.replaceAllMapped(
+    RegExp(r'\b(MUTUAL[_\s]+FUND|RIGHT[_\s]+SHARE|RIGHT|DEBENTURE|IPO|FPO)\b'),
+    (m) => issueTypeLabel(m[0]!),
+  );
+  out = out.replaceAllMapped(
+    RegExp(r'\b(mutual_fund|right_share)\b', caseSensitive: false),
+    (m) => issueTypeLabel(m[0]!),
+  );
+  out = out.replaceAllMapped(
+    RegExp(r'\s*\((min\s+[^)]+)\)', caseSensitive: false),
+    (m) => ' · ${m[1]!.trim()}',
+  );
+  return out.replaceAll('_', ' ').replaceAll(RegExp(r'\s{2,}'), ' ').trim();
 }
 
 class _EventCard extends StatelessWidget {
@@ -278,7 +303,7 @@ class _EventCard extends StatelessWidget {
       ),
       'agm' => (
         Icons.groups_outlined,
-        'AGM',
+        'Annual general meeting',
         context.appAccent,
         context.appAccentLight,
       ),
@@ -295,6 +320,13 @@ class _EventCard extends StatelessWidget {
         context.appSurfaceAlt,
       ),
     };
+    final hideChips = event.type == 'ipo_open' ||
+        (event.type == 'ipo_close' &&
+            event.title.toLowerCase().contains('clos'));
+    final description = event.description != null &&
+            event.description!.trim().isNotEmpty
+        ? _formatEventDescription(event.description!)
+        : null;
 
     return SurfaceCard(
       radius: 14,
@@ -324,11 +356,10 @@ class _EventCard extends StatelessWidget {
                     color: context.appInk,
                   ),
                 ),
-                if (event.description != null &&
-                    event.description!.trim().isNotEmpty) ...[
+                if (description != null && description.isNotEmpty) ...[
                   const SizedBox(height: 3),
                   Text(
-                    event.description!.replaceAll('_', ' '),
+                    description,
                     style: TextStyle(
                       fontSize: 12,
                       color: context.appInkMuted,
@@ -336,20 +367,22 @@ class _EventCard extends StatelessWidget {
                     ),
                   ),
                 ],
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: [
-                    TagChip(label: label, color: color, bgColor: bg),
-                    if (event.symbol != null && event.symbol!.isNotEmpty)
-                      TagChip(
-                        label: event.symbol!,
-                        color: context.appInkMuted,
-                        bgColor: context.appSurfaceAlt,
-                      ),
-                  ],
-                ),
+                if (!hideChips) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      TagChip(label: label, color: color, bgColor: bg),
+                      if (event.symbol != null && event.symbol!.isNotEmpty)
+                        TagChip(
+                          label: event.symbol!,
+                          color: context.appInkMuted,
+                          bgColor: context.appSurfaceAlt,
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
