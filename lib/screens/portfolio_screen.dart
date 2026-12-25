@@ -61,6 +61,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) =>
           _TradeFormSheet(storage: widget.storage, onSaved: _reload),
@@ -72,6 +73,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) =>
           _SellSheet(trade: trade, storage: widget.storage, onSaved: _reload),

@@ -64,6 +64,7 @@ class _AccountsScreenState extends State<AccountsScreen>
     final result = await showModalBottomSheet<Account>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) =>
           AccountFormSheet(account: account, storage: widget.storage),

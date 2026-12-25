@@ -127,6 +127,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     final picked = await showModalBottomSheet<Capital>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _DpPickerSheet(
         capitals: _capitals,

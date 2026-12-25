@@ -296,6 +296,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
     final result = await showModalBottomSheet<_KittaSheetResult>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _KittaSheet(
         title: 'Units per account',
@@ -319,6 +320,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
     final result = await showModalBottomSheet<_KittaSheetResult>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _KittaSheet(
         title: 'Units for ${account.name}',
@@ -575,6 +577,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _ConfirmSheet(
         ipo: ipo,
