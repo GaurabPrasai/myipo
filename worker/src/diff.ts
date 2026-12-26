@@ -1,3 +1,4 @@
+import { nepalToday } from './normalize';
 import type { NormalizedIssue, PushNotification } from './types';
 
 function dayDiff(fromIso: string, toIso: string): number {
@@ -40,7 +41,7 @@ export function detectTransitions(
     };
   }
 
-  const todayIso = now.toISOString().slice(0, 10);
+  const todayIso = nepalToday(now);
   const prevById = new Map(previous.map((i) => [i.id, i]));
   const notifications: PushNotification[] = [];
 

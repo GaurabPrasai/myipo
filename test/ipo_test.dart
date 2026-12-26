@@ -131,7 +131,7 @@ void main() {
       expect(restored.datesConfirmed, isFalse);
     });
 
-    test('undated upcoming and open issues sort after dated issues', () {
+    test('undated upcoming issues sort after dated issues and undated open is not open', () {
       final now = DateTime(2026, 12, 23);
       final undatedOpen = Ipo.fromJson({
         'id': 'u1',
@@ -143,7 +143,8 @@ void main() {
         'closeDate': '',
       });
       expect(undatedOpen.datesConfirmed, isFalse);
-      expect(undatedOpen.isOpenAt(now), isTrue);
+      expect(undatedOpen.isOpenAt(now), isFalse);
+      expect(Ipo.filterOpenAt([undatedOpen], now), isEmpty);
       expect(undatedOpen.closingUrgentAt(now), isFalse);
 
       final datedUpcoming = Ipo.fromJson({
@@ -169,6 +170,138 @@ void main() {
         now,
       );
       expect(sorted.map((e) => e.id), ['d1', 'u2']);
+    });
+  });
+
+  group('Ipo upcoming deduplication and recent results', () {
+    test('undated open issue is never treated as open', () {
+      final now = DateTime(2026, 12, 26);
+      final undatedOpen = Ipo(
+        id: 'u-open',
+        companyName: 'Undated Offer',
+        symbol: 'UOF',
+        type: 'IPO',
+        openDate: now,
+        closeDate: now,
+        sharePrice: 100,
+        minShares: 10,
+        status: 'open',
+        datesConfirmed: false,
+      );
+      expect(undatedOpen.isOpenAt(now), isFalse);
+      expect(Ipo.filterOpenAt([undatedOpen], now), isEmpty);
+    });
+
+    test('filterUpcomingAt collapses duplicate undated and dated rows but keeps empty names', () {
+      final now = DateTime(2026, 12, 26);
+      final firstUndated = Ipo.fromJson({
+        'id': 'u1',
+        'companyName': '  Alpha Hydro Ltd ',
+        'symbol': 'AHL',
+        'type': 'IPO',
+        'status': 'upcoming',
+        'openDate': '',
+        'closeDate': '',
+      });
+      final dupUndated = Ipo.fromJson({
+        'id': 'u2',
+        'companyName': 'alpha hydro ltd',
+        'symbol': 'AHL',
+        'type': 'IPO',
+        'status': 'upcoming',
+        'openDate': '',
+        'closeDate': '',
+      });
+      final diffTypeUndated = Ipo.fromJson({
+        'id': 'u3',
+        'companyName': 'Alpha Hydro Ltd',
+        'symbol': 'AHL',
+        'type': 'RIGHT',
+        'status': 'upcoming',
+        'openDate': '',
+        'closeDate': '',
+      });
+      final emptyName1 = Ipo.fromJson({
+        'id': 'e1',
+        'companyName': '',
+        'type': 'IPO',
+        'status': 'upcoming',
+        'openDate': '',
+        'closeDate': '',
+      });
+      final emptyName2 = Ipo.fromJson({
+        'id': 'e2',
+        'companyName': '   ',
+        'type': 'IPO',
+        'status': 'upcoming',
+        'openDate': '',
+        'closeDate': '',
+      });
+      final dated1 = _ipo(
+        id: 'd1',
+        status: 'upcoming',
+        name: 'Beta Power',
+        openDate: DateTime(2027, 1, 10, 9),
+        closeDate: DateTime(2027, 1, 15, 17),
+      );
+      final datedDup = _ipo(
+        id: 'd2',
+        status: 'upcoming',
+        name: '  beta power ',
+        openDate: DateTime(2027, 1, 10, 18),
+        closeDate: DateTime(2027, 1, 15, 10),
+      );
+
+      final filtered = Ipo.filterUpcomingAt(
+        [firstUndated, dupUndated, diffTypeUndated, emptyName1, emptyName2, dated1, datedDup],
+        now,
+      );
+      expect(filtered.map((e) => e.id), ['d1', 'u1', 'u3', 'e1', 'e2']);
+    });
+
+    test('filterRecentResultsAt drops dated results older than 90 days and sorts newest first', () {
+      final now = DateTime(2026, 12, 26, 12);
+      final exactly90 = _ipo(
+        id: 'r-90',
+        status: 'result_out',
+        closeDate: DateTime(2026, 9, 27),
+      );
+      final stale91 = _ipo(
+        id: 'r-91',
+        status: 'result_out',
+        closeDate: DateTime(2026, 9, 26),
+      );
+      final newer = _ipo(
+        id: 'r-new',
+        status: 'closed',
+        closeDate: DateTime(2026, 12, 10),
+      ).copyWith(resultAvailable: true);
+      final dupNewer = _ipo(
+        id: 'r-new',
+        status: 'result_out',
+        closeDate: DateTime(2026, 12, 10),
+      );
+      final notResult = _ipo(
+        id: 'open-1',
+        status: 'open',
+        closeDate: DateTime(2026, 12, 28),
+      );
+      final undatedResult = Ipo.fromJson({
+        'id': 'cdsc-1',
+        'companyName': 'CDSC Result Ltd',
+        'symbol': 'CRL',
+        'type': 'IPO',
+        'status': 'result_out',
+        'resultAvailable': true,
+        'openDate': '',
+        'closeDate': '',
+      });
+
+      final filtered = Ipo.filterRecentResultsAt(
+        [undatedResult, exactly90, stale91, newer, dupNewer, notResult],
+        now,
+      );
+      expect(filtered.map((e) => e.id), ['r-new', 'r-90', 'cdsc-1']);
     });
   });
 }
