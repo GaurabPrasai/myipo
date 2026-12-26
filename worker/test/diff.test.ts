@@ -57,4 +57,19 @@ describe('detectTransitions', () => {
       symbol: 'PHL',
     });
   });
+
+  it('uses Nepal calendar day for closing reminders', () => {
+    // 2026-12-25T19:00:00Z is 2026-12-26 00:45 NPT.
+    const now = new Date('2026-12-25T19:00:00Z');
+    const prev: NormalizedIssue[] = [
+      { ...baseIssue, status: 'open', closeDate: '2026-12-26' },
+    ];
+    const next: NormalizedIssue[] = [
+      { ...baseIssue, status: 'open', closeDate: '2026-12-26' },
+    ];
+
+    const res = detectTransitions(prev, next, now, []);
+    expect(res.notifications).toHaveLength(1);
+    expect(res.notifications[0].title).toBe('PHL closes today');
+  });
 });

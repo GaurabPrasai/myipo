@@ -42,14 +42,16 @@ class Ipo {
   /// Calendar-day distance until close (0 = closes today, negative = past).
   int get daysLeft => daysLeftAt(DateTime.now());
 
-  /// True while the issue is open through the end of its close date.
+  static String _dayKey(DateTime d) => '${d.year}-${d.month}-${d.day}';
+
+  /// True while the issue is open with confirmed dates through the end of its
+  /// close date.
   ///
   /// This is deliberately date-based: cached listings from earlier runs must
-  /// not linger once their close date has passed. Undated live feed issues
-  /// marked `open` remain visible until the feed updates them.
+  /// not linger once their close date has passed, and undated issues are never
+  /// treated as open.
   bool isOpenAt(DateTime now) {
-    if (status != 'open') return false;
-    if (!datesConfirmed) return true;
+    if (status != 'open' || !datesConfirmed) return false;
     return !_day(now).isAfter(_day(closeDate));
   }
 
@@ -80,15 +82,25 @@ class Ipo {
   }
 
   /// Filters cached/fetched issues down to upcoming issues whose close date
-  /// has not passed as of [now], deduped by id with dated issues first.
+  /// has not passed as of [now], deduped by id and by normalized
+  /// (companyName, type, dates) signature, with dated issues first.
   static List<Ipo> filterUpcomingAt(Iterable<Ipo> ipos, DateTime now) {
     final seen = <String>{};
+    final seenSignatures = <(String, String, String)>{};
     final upcoming = <Ipo>[];
     final today = _day(now);
     for (final ipo in ipos) {
       if (ipo.status != 'upcoming') continue;
       if (ipo.datesConfirmed && today.isAfter(_day(ipo.closeDate))) continue;
       if (ipo.id.isNotEmpty && !seen.add(ipo.id)) continue;
+      final normalizedName = ipo.companyName.trim().toLowerCase();
+      if (normalizedName.isNotEmpty) {
+        final dateKey = ipo.datesConfirmed
+            ? '${_dayKey(ipo.openDate)}|${_dayKey(ipo.closeDate)}'
+            : 'undated';
+        final sig = (normalizedName, ipo.type.trim().toLowerCase(), dateKey);
+        if (!seenSignatures.add(sig)) continue;
+      }
       upcoming.add(ipo);
     }
     upcoming.sort((a, b) {
@@ -98,6 +110,36 @@ class Ipo {
       return a.openDate.compareTo(b.openDate);
     });
     return upcoming;
+  }
+
+  /// Filters cached/fetched issues down to published results, dropping dated
+  /// issues whose close date is more than 90 days before [now], deduping by
+  /// non-empty id, and sorting newest close date first with undated last.
+  static List<Ipo> filterRecentResultsAt(Iterable<Ipo> ipos, DateTime now) {
+    final seen = <String>{};
+    final results = <Ipo>[];
+    final todayUtc = DateTime.utc(now.year, now.month, now.day);
+    for (final ipo in ipos) {
+      if (!ipo.hasResult) continue;
+      if (ipo.datesConfirmed) {
+        final closeUtc = DateTime.utc(
+          ipo.closeDate.year,
+          ipo.closeDate.month,
+          ipo.closeDate.day,
+        );
+        if (todayUtc.difference(closeUtc).inDays > 90) continue;
+      }
+      if (ipo.id.isNotEmpty && !seen.add(ipo.id)) continue;
+      results.add(ipo);
+    }
+    results.sort((a, b) {
+      if (a.datesConfirmed != b.datesConfirmed) {
+        return a.datesConfirmed ? -1 : 1;
+      }
+      if (!a.datesConfirmed) return 0;
+      return b.closeDate.compareTo(a.closeDate);
+    });
+    return results;
   }
 
   Ipo copyWith({

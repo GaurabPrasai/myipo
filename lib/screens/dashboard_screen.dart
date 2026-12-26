@@ -130,7 +130,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       setState(() {
         _openIpos = Ipo.filterOpenAt(co ?? const [], now);
         _upcomingIpos = Ipo.filterUpcomingAt(cu ?? const [], now);
-        _resultIpos = cr ?? [];
+        _resultIpos = Ipo.filterRecentResultsAt(cr ?? const [], now);
         _initialLoad = false;
       });
     }
@@ -147,22 +147,21 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Future<void> _fetchFeedIssues() async {
     final feed = await FeedService.instance.fetchIssues(storage: widget.storage);
-    if (feed.results.isNotEmpty) {
-      await widget.storage.cacheResultIpos(feed.results);
-    }
     if (!mounted) return;
     setState(() {
       _feedOpenIpos = feed.open;
       _upcomingIpos = feed.upcoming;
-      if (_apiAccount == null && feed.open.isNotEmpty) {
-        _openIpos = feed.open;
+      if (_apiAccount == null) {
+        if (!feed.fromCache || feed.open.isNotEmpty) {
+          _openIpos = feed.open;
+        }
       } else if (feed.open.isNotEmpty) {
         _openIpos = FeedService.mergeOpenIpos(
           meroshareOpen: _openIpos,
           feedOpen: feed.open,
         );
       }
-      if (feed.results.isNotEmpty) {
+      if (!feed.fromCache || feed.results.isNotEmpty) {
         _resultIpos = feed.results;
       }
     });
@@ -227,7 +226,10 @@ class _DashboardScreenState extends State<DashboardScreen>
       await widget.storage.cacheOpenIpos(openIpos);
       if (!mounted) return;
       setState(() {
-        _openIpos = Ipo.filterOpenAt(openIpos, DateTime.now());
+        _openIpos = FeedService.mergeOpenIpos(
+          meroshareOpen: openIpos,
+          feedOpen: _feedOpenIpos,
+        );
         _initialLoad = false;
         _refreshing = false;
         _error = null;
