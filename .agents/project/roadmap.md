@@ -57,7 +57,7 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
   - `GET /v1/calendar` — live ShareHub Nepal holidays merged with derived IPO open/close/book-close milestones (`47` events).
   - `GET /v1/market/ltp` — cached scrip LTP map for future portfolio P&L.
 - [x] **Cloudflare Cron -> FCM HTTP v1 push pipeline**
-  - Cron detects state transitions (`upcoming -> open`, `closes_in_24h` deduped, `result_published`) with cold-start guard and dispatches real RS256 OAuth2 FCM HTTP v1 topic messages (`ipo_open`, `ipo_closing`, `ipo_result`) with deep-link `{ type, issueId, symbol }`.
+  - Cron detects state transitions (`upcoming -> open`, `closes_in_24h`, `result_published`, each sent once per issue via the `alert_ledger:v1` KV record; last good copies of each source cover outages) with cold-start guard and dispatches real RS256 OAuth2 FCM HTTP v1 topic messages (`ipo_open`, `ipo_closing`, `ipo_result`) with deep-link `{ type, issueId, symbol }`.
   - Deployed to `https://myipo-api.gauravprasaigp.workers.dev` (KV `f46d5c4fd5d8459f89cbc63934ade8d8`).
 - [x] **Flutter FCM & Feed integration**
   - Integrated `firebase_core`, `firebase_messaging`, `com.google.gms.google-services`, `PushService`, `FeedService` (defaulting to live Worker URL), Dashboard Upcoming section, and `CalendarScreen`.

@@ -26,7 +26,6 @@ class StorageService extends ChangeNotifier {
   // Keys
   static const _accountsKey = 'nepse_accounts';
   static const _notifEnabledKey = 'notif_enabled';
-  static const _seenIpoIdsKey = 'seen_ipo_ids';
   static const _cachedOpenIposKey = 'cached_open_ipos';
   static const _cachedUpcomingIposKey = 'cached_upcoming_ipos';
   static const _cachedResultIposKey = 'cached_result_ipos';
@@ -333,20 +332,6 @@ class StorageService extends ChangeNotifier {
   String get preferredPayment => _prefs.getString(_paymentMethodKey) ?? '';
   Future<void> setPreferredPayment(String v) async {
     await _prefs.setString(_paymentMethodKey, v);
-    notifyListeners();
-  }
-
-  // ── Notification seen-IDs ──────────────────────────────────────────────────
-  Set<String> get seenIpoIds =>
-      (_prefs.getStringList(_seenIpoIdsKey) ?? []).toSet();
-  Future<void> markIpoSeen(String id) async {
-    final ids = seenIpoIds..add(id);
-    await _prefs.setStringList(_seenIpoIdsKey, ids.toList());
-    notifyListeners();
-  }
-
-  Future<void> clearSeenIpos() async {
-    await _prefs.remove(_seenIpoIdsKey);
     notifyListeners();
   }
 

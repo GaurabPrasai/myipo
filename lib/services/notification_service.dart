@@ -21,7 +21,6 @@ class NotificationService {
   bool _initialized = false;
   void Function(String? payload)? _onNotificationTap;
 
-  static const _ipoOpenChannel    = 'ipo_open';
   static const _ipoClosingChannel = 'ipo_closing';
   static const _resultChannel     = 'ipo_result';
   static const _accentColor       = Color(0xFF0F6B41);
@@ -75,20 +74,6 @@ class NotificationService {
     } catch (_) {
       return false;
     }
-  }
-
-  Future<void> notifyNewIpo(Ipo ipo) async {
-    if (!_initialized) return;
-    final daysLeft = ipo.closeDate.difference(DateTime.now()).inDays;
-    final urgency  = daysLeft <= 1 ? 'Closes tomorrow!' : '$daysLeft days left';
-    await _show(
-      id: ipo.id.hashCode,
-      title: '${ipo.type} Open — ${ipo.symbol}',
-      body: '${ipo.companyName} · Rs. ${ipo.sharePrice.toStringAsFixed(0)} · $urgency',
-      channelId: _ipoOpenChannel, channelName: 'IPO Open Alerts',
-      channelDesc: 'Alerts when a new IPO opens',
-      importance: Importance.high, priority: Priority.high,
-    );
   }
 
   Future<void> notifyClosingSoon(Ipo ipo) async {

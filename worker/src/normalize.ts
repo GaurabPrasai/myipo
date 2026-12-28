@@ -190,6 +190,27 @@ export function normalizeIssues(
 }
 
 /**
+ * Re-derives date-based statuses for issues reused from an earlier sync, so a
+ * long upstream outage never leaves a finished issue marked open.
+ */
+export function refreshIssueStatuses(
+  issues: NormalizedIssue[],
+  now: Date = new Date(),
+): NormalizedIssue[] {
+  const todayIso = nepalToday(now);
+  return issues.map((issue) => ({
+    ...issue,
+    status: normalizeIssueStatus(
+      issue.status,
+      issue.openDate,
+      issue.closeDate,
+      issue.resultAvailable,
+      todayIso,
+    ),
+  }));
+}
+
+/**
  * Extracts published public results from CDSC `companyShares/fileUploaded`.
  */
 export function normalizeCdscResults(raw: unknown): NormalizedIssue[] {
@@ -256,6 +277,7 @@ export function mergeIssuesWithResults(
       if (res.resultAvailable) {
         match.resultAvailable = true;
         match.status = 'result_out';
+        match.cdscResultIds = [...(match.cdscResultIds ?? []), res.id];
       }
     } else {
       merged.push(res);
