@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
@@ -21,6 +23,7 @@ class AccountFormSheet extends StatefulWidget {
 
 class _AccountFormSheetState extends State<AccountFormSheet> {
   final _formKey = GlobalKey<FormState>();
+  final _dpKey = GlobalKey();
   final _auth = LocalAuthentication();
   late final TextEditingController _name;
   late final TextEditingController _boid;
@@ -38,6 +41,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
   bool _showPin = false;
   bool _showPassword = false;
   bool _autoValidate = false;
+  bool _dpError = false;
   String? _error;
   String? _status;
 
@@ -123,6 +127,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     final picked = await showModalBottomSheet<Capital>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _DpPickerSheet(
         capitals: _capitals,
@@ -130,22 +135,51 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       ),
     );
     if (picked != null && mounted) {
-      setState(() => _selectedDp = picked);
+      setState(() {
+        _selectedDp = picked;
+        _dpError = false;
+      });
     }
   }
 
   Future<void> _save() async {
     setState(() {
       _autoValidate = true;
+      _dpError = _selectedDp == null;
       _error = null;
     });
-    if (!_formKey.currentState!.validate()) {
+    final invalid = _formKey.currentState!.validateGranularly();
+    if (invalid.isNotEmpty || _selectedDp == null) {
       HapticFeedback.lightImpact();
-      return;
-    }
-    if (_selectedDp == null) {
-      HapticFeedback.lightImpact();
-      setState(() => _error = 'Please select your Depository Participant (DP)');
+      final firstInvalidContext =
+          invalid.isNotEmpty ? invalid.first.context : null;
+      final dpContext = _dpKey.currentContext;
+      BuildContext? targetContext = firstInvalidContext;
+      if (_selectedDp == null && dpContext != null) {
+        if (firstInvalidContext == null) {
+          targetContext = dpContext;
+        } else {
+          final dpBox = dpContext.findRenderObject() as RenderBox?;
+          final fieldBox =
+              firstInvalidContext.findRenderObject() as RenderBox?;
+          if (dpBox != null &&
+              fieldBox != null &&
+              dpBox.localToGlobal(Offset.zero).dy <
+                  fieldBox.localToGlobal(Offset.zero).dy) {
+            targetContext = dpContext;
+          }
+        }
+      }
+      if (targetContext != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            targetContext,
+            alignment: 0.2,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
+          ),
+        );
+      }
       return;
     }
 
@@ -171,6 +205,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
       isVerified: false,
     );
 
+    var popped = false;
     try {
       final previous = widget.account;
       final verified = await IpoApiService.instance.verifyAccount(draft);
@@ -190,7 +225,14 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
               previous.username != account.username)) {
         IpoApiService.instance.invalidateToken(previous);
       }
-      if (mounted) Navigator.pop(context, account);
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _status = null;
+        });
+        popped = true;
+        Navigator.pop(context, account);
+      }
     } on SecureStorageException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } on WafChallengeException catch (e) {
@@ -202,14 +244,14 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
         setState(() => _error = 'Verification failed. Check your details and retry.');
       }
     } finally {
-      if (mounted) {
+      if (!popped && mounted) {
         setState(() {
           _saving = false;
           _status = null;
         });
       }
     }
-    if (_error != null) HapticFeedback.mediumImpact();
+    if (!popped && mounted && _error != null) HapticFeedback.mediumImpact();
   }
 
   Future<bool> _authorizeSecretReveal(String label) async {
@@ -255,20 +297,22 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
     final viewInsets = MediaQuery.viewInsetsOf(context).bottom;
     final maxHeight = MediaQuery.sizeOf(context).height * 0.94;
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: AnimatedPadding(
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
-        padding: EdgeInsets.only(bottom: viewInsets),
-        child: Container(
-          decoration: BoxDecoration(
-            color: context.appSurface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: Form(
+    return PopScope(
+      canPop: !_saving,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: AnimatedPadding(
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOut,
+          padding: EdgeInsets.only(bottom: viewInsets),
+          child: Container(
+            decoration: BoxDecoration(
+              color: context.appSurface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Form(
               key: _formKey,
               autovalidateMode: _autoValidate
                   ? AutovalidateMode.onUserInteraction
@@ -348,6 +392,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                       controller: _name,
                       hint: 'e.g. Ram Prasad Sharma',
                       textCapitalization: TextCapitalization.words,
+                      textInputAction: TextInputAction.next,
                       inputFormatters: [LengthLimitingTextInputFormatter(60)],
                       validator: (v) {
                         final value = (v ?? '').trim();
@@ -362,10 +407,14 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     _FieldLabel(text: 'Depository Participant (DP)'),
                     const SizedBox(height: 6),
                     InkWell(
+                      key: _dpKey,
                       onTap: _loadingCapitals ? null : _pickDp,
                       borderRadius: BorderRadius.circular(12),
                       child: InputDecorator(
                         decoration: InputDecoration(
+                          errorText: (_dpError && _selectedDp == null)
+                              ? 'Select your DP'
+                              : null,
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 14,
                             vertical: 13,
@@ -407,6 +456,9 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                       label: 'MeroShare Username',
                       controller: _username,
                       hint: 'Your MeroShare login username',
+                      textInputAction: TextInputAction.next,
+                      autocorrect: false,
+                      enableSuggestions: false,
                       inputFormatters: [
                         FilteringTextInputFormatter.deny(RegExp(r'\s')),
                         LengthLimitingTextInputFormatter(40),
@@ -425,6 +477,9 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     TextFormField(
                       controller: _password,
                       obscureText: !_showPassword,
+                      textInputAction: TextInputAction.next,
+                      autocorrect: false,
+                      enableSuggestions: false,
                       style: TextStyle(fontSize: 14, color: context.appInk),
                       decoration: InputDecoration(
                         hintText: 'MeroShare login password',
@@ -457,7 +512,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                         ),
                         AnimatedDefaultTextStyle(
                           duration: const Duration(milliseconds: 150),
-                          style: TextStyle(
+                          style: AppTheme.sans(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
                             color: _boid.text.length == 8
@@ -472,6 +527,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                     TextFormField(
                       controller: _boid,
                       keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.next,
                       inputFormatters: [
                         FilteringTextInputFormatter.digitsOnly,
                         LengthLimitingTextInputFormatter(8),
@@ -482,8 +538,13 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                         fontFamily: 'monospace',
                         letterSpacing: 1.5,
                       ),
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         hintText: 'Fetched from MeroShare on verify',
+                        hintStyle: AppTheme.sans(
+                          fontSize: 14,
+                          color: context.appInkLight,
+                          letterSpacing: 0,
+                        ),
                         counterText: '',
                       ),
                       validator: (v) {
@@ -526,6 +587,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                       controller: _crn,
                       hint: 'MeroShare CRN',
                       keyboardType: TextInputType.text,
+                      textInputAction: TextInputAction.next,
                       inputFormatters: [
                         FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9-]')),
                         LengthLimitingTextInputFormatter(24),
@@ -546,13 +608,17 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
                       controller: _pin,
                       obscureText: !_showPin,
                       keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) {
+                        if (!_saving) _save();
+                      },
                       inputFormatters: [
                         FilteringTextInputFormatter.digitsOnly,
                         LengthLimitingTextInputFormatter(8),
                       ],
                       style: TextStyle(fontSize: 14, color: context.appInk),
                       decoration: InputDecoration(
-                        hintText: '••••••',
+                        hintText: 'Your transaction PIN',
                         suffixIcon: IconButton(
                           icon: Icon(
                             _showPin
@@ -631,6 +697,7 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
               ),
             ),
           ),
+        ),
         ),
       ),
     );
@@ -885,6 +952,9 @@ class _Field extends StatelessWidget {
   final TextCapitalization textCapitalization;
   final String? Function(String?)? validator;
   final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final bool autocorrect;
+  final bool enableSuggestions;
   final List<TextInputFormatter>? inputFormatters;
 
   const _Field({
@@ -894,6 +964,9 @@ class _Field extends StatelessWidget {
     this.textCapitalization = TextCapitalization.none,
     this.validator,
     this.keyboardType,
+    this.textInputAction,
+    this.autocorrect = true,
+    this.enableSuggestions = true,
     this.inputFormatters,
   });
 
@@ -908,6 +981,9 @@ class _Field extends StatelessWidget {
           controller: controller,
           textCapitalization: textCapitalization,
           keyboardType: keyboardType,
+          textInputAction: textInputAction,
+          autocorrect: autocorrect,
+          enableSuggestions: enableSuggestions,
           inputFormatters: inputFormatters,
           style: TextStyle(fontSize: 14, color: context.appInk),
           decoration: InputDecoration(hintText: hint, counterText: ''),

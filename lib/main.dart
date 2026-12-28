@@ -58,6 +58,10 @@ class NepseIpoApp extends StatelessWidget {
           theme: AppTheme.light,
           darkTheme: AppTheme.dark,
           themeMode: themeMode,
+          builder: (context, child) => MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.4,
+            child: child ?? const SizedBox.shrink(),
+          ),
           home: AppLockGate(storage: storage),
         );
       },
@@ -92,7 +96,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   bool _authenticating = false;
   DateTime? _pausedAt;
   String? _error;
-  ThemeMode _lastAppliedTheme = ThemeMode.light;
+  ThemeMode? _lastAppliedTheme;
   late final Widget _child = widget.child ?? MainShell(storage: widget.storage);
 
   DateTime _currentTime() => (widget.now ?? DateTime.now)();
@@ -353,6 +357,7 @@ class _MainShellState extends State<MainShell> {
     1 => BulkApplyScreen(
       storage: widget.storage,
       prefillIpo: _applyIpoRequest,
+      onAddAccount: () => _setIndex(3),
     ),
     2 => BulkResultScreen(
       storage: widget.storage,
@@ -431,19 +436,26 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: IndexedStack(
-        index: _index,
-        children: List<Widget>.generate(
-          5,
-          (i) => _tabs[i] ?? const SizedBox.shrink(),
+    return PopScope(
+      canPop: _index == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _setIndex(0);
+      },
+      child: Scaffold(
+        body: IndexedStack(
+          index: _index,
+          children: List<Widget>.generate(
+            5,
+            (i) => _tabs[i] ?? const SizedBox.shrink(),
+          ),
         ),
+        bottomNavigationBar: _BottomNav(current: _index, onTap: _setIndex),
       ),
-      bottomNavigationBar: _BottomNav(current: _index, onTap: _setIndex),
     );
   }
 
   void _setIndex(int i) {
+    if (i == _index) return;
     HapticFeedback.selectionClick();
     setState(() {
       _ensureTab(i);
@@ -548,7 +560,7 @@ class _BottomNav extends StatelessWidget {
                                 const SizedBox(height: 3),
                                 AnimatedDefaultTextStyle(
                                   duration: const Duration(milliseconds: 180),
-                                  style: TextStyle(
+                                  style: AppTheme.sans(
                                     fontSize: 10.5,
                                     height: 1.1,
                                     fontWeight: active

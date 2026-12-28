@@ -64,6 +64,7 @@ class _AccountsScreenState extends State<AccountsScreen>
     final result = await showModalBottomSheet<Account>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) =>
           AccountFormSheet(account: account, storage: widget.storage),
@@ -83,30 +84,63 @@ class _AccountsScreenState extends State<AccountsScreen>
   }
 
   Future<void> _delete(Account account) async {
+    final originalIndex = _accounts.indexWhere((a) => a.id == account.id);
     IpoApiService.instance.invalidateToken(account);
-    await widget.storage.deleteAccount(account.id);
+    try {
+      await widget.storage.deleteAccount(account.id);
+    } catch (_) {
+      _reload();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Could not remove ${account.name}')),
+        );
+      return;
+    }
     _reload();
     if (!mounted) return;
     HapticFeedback.mediumImpact();
     final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text('${account.name} removed'),
-        action: SnackBarAction(
-          label: 'Undo',
-          textColor: Colors.white,
-          onPressed: () async {
-            try {
-              await widget.storage.saveAccount(account);
-              _reload();
-            } on SecureStorageException catch (e) {
-              if (!mounted) return;
-              messenger.showSnackBar(SnackBar(content: Text(e.message)));
-            }
-          },
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          persist: false,
+          content: Text('${account.name} removed'),
+          action: SnackBarAction(
+            label: 'Undo',
+            textColor: Colors.white,
+            onPressed: () async {
+              try {
+                await widget.storage.saveAccount(account);
+                if (originalIndex >= 0) {
+                  final updated = List<Account>.of(
+                    widget.storage.getAccounts(),
+                  );
+                  final savedIdx = updated.indexWhere(
+                    (a) => a.id == account.id,
+                  );
+                  if (savedIdx >= 0 && savedIdx != originalIndex) {
+                    final restored = updated.removeAt(savedIdx);
+                    updated.insert(
+                      originalIndex.clamp(0, updated.length),
+                      restored,
+                    );
+                    await widget.storage.reorderAccounts(updated);
+                  }
+                }
+                _reload();
+              } on SecureStorageException catch (e) {
+                if (!mounted) return;
+                messenger
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(SnackBar(content: Text(e.message)));
+              }
+            },
+          ),
         ),
-      ),
-    );
+      );
   }
 
   Future<void> _reorder(int oldIndex, int newIndex) async {
@@ -146,15 +180,31 @@ class _AccountsScreenState extends State<AccountsScreen>
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
-                  child: SectionHeader(
-                    title: 'Saved Accounts',
-                    trailing: Text(
-                      'Swipe to remove · hold to reorder',
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: context.appInkLight,
+                  child: Row(
+                    children: [
+                      Text(
+                        'SAVED ACCOUNTS',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.15,
+                          color: context.appInkMuted,
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Swipe to remove · drag to reorder',
+                          textAlign: TextAlign.end,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: context.appInkMuted,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Expanded(
@@ -212,7 +262,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               action: ElevatedButton.icon(
                 onPressed: () => _openForm(),
                 icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add Account'),
+                label: const Text('Add account'),
               ),
             ),
             const SizedBox(height: 8),
@@ -357,6 +407,7 @@ class _AccountTile extends StatelessWidget {
     return SurfaceCard(
       radius: 14,
       padding: EdgeInsets.zero,
+      onTap: onEdit,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
         child: Row(
@@ -465,18 +516,20 @@ class _AccountTile extends StatelessWidget {
                 color: context.appInkMuted,
               ),
               tooltip: 'Edit account',
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               padding: EdgeInsets.zero,
             ),
             ReorderableDragStartListener(
               index: index,
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Icon(
-                  Icons.drag_handle_rounded,
-                  size: 20,
-                  color: context.appInkLight,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: Icon(
+                    Icons.drag_handle_rounded,
+                    size: 20,
+                    color: context.appInkLight,
+                  ),
                 ),
               ),
             ),

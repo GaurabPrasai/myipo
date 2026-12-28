@@ -155,7 +155,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(
-              'Clear',
+              'Clear all data',
               style: TextStyle(color: ctx.appError),
             ),
           ),
@@ -217,10 +217,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
         children: [
           // ── Security summary header ─────────────────────────────────
-          _SecuritySummaryCard(
-            isDark: context.isDark,
-            accountSummary: accountSummary,
-          ),
+          _SecuritySummaryCard(accountSummary: accountSummary),
           const SizedBox(height: 18),
 
           // ── Appearance ──────────────────────────────────────────────
@@ -277,7 +274,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       minimumSize: const Size(0, 40),
-                      textStyle: const TextStyle(
+                      textStyle: AppTheme.sans(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                       ),
@@ -298,10 +295,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: 'Biometric Lock',
                 subtitle: _biometricAvailable
                     ? (biometric
-                          ? 'App locked on background'
-                          : 'Tap to enable')
+                          ? 'Locks when you leave the app'
+                          : 'Require your fingerprint or screen lock')
                     : 'Not available on this device',
                 iconColor: context.appSuccess,
+                onTap: _biometricAvailable
+                    ? () => _toggleBiometric(!biometric)
+                    : null,
                 trailing: _biometricAvailable
                     ? Switch(value: biometric, onChanged: _toggleBiometric)
                     : Icon(
@@ -309,13 +309,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         size: 18,
                         color: context.appInkLight,
                       ),
-              ),
-              const FlatDivider(indent: 64),
-              SettingsRow(
-                icon: Icons.lock_outline_rounded,
-                title: 'Data Storage',
-                subtitle: 'Credentials are encrypted on-device only',
-                iconColor: context.appAccent,
               ),
             ],
           ),
@@ -328,10 +321,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SettingsRow(
                 icon: Icons.notifications_outlined,
                 title: 'IPO Alerts',
-                subtitle: notif
-                    ? 'New IPOs, closing reminders, results'
-                    : 'Off',
+                subtitle: 'Openings, closings and results',
                 iconColor: context.appWarning,
+                onTap: () => _toggleNotifications(!notif),
                 trailing: Switch(
                   value: notif,
                   onChanged: _toggleNotifications,
@@ -397,26 +389,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
 // ── Security summary header ─────────────────────────────────────────────────
 class _SecuritySummaryCard extends StatelessWidget {
-  final bool isDark;
   final String accountSummary;
-  const _SecuritySummaryCard({
-    required this.isDark,
-    required this.accountSummary,
-  });
+  const _SecuritySummaryCard({required this.accountSummary});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            context.appAccent.withValues(alpha: isDark ? 0.22 : 0.10),
-            context.appSurface,
-          ],
-        ),
+        gradient: context.appHeroGradient,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: context.appBorder),
         boxShadow: context.appCardShadow,
@@ -445,7 +426,7 @@ class _SecuritySummaryCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Local-first security',
+                  'Saved on this phone, sent only to MeroShare',
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
@@ -454,7 +435,7 @@ class _SecuritySummaryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '$accountSummary · encrypted on this device',
+                  accountSummary,
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.35,

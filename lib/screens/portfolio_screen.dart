@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
+import '../models/account.dart';
 import '../models/portfolio.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
@@ -9,6 +12,7 @@ import '../utils/portfolio_math.dart';
 import '../widgets/shared_widgets.dart';
 
 final NumberFormat _portfolioIntFmt = NumberFormat('#,##0', 'en_US');
+final NumberFormat _portfolioPriceFmt = NumberFormat('#,##0.##', 'en_US');
 final DateFormat _portfolioDateFmt = DateFormat('MMM d, yyyy');
 
 class PortfolioScreen extends StatefulWidget {
@@ -40,12 +44,24 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
     _reload();
   }
 
-  void _reload() => setState(() => _trades = widget.storage.getTrades());
+  void _reload() {
+    final raw = widget.storage.getTrades();
+    // Sort newest allotment first while preserving stored order on ties so
+    // undo restores items to their natural position without relying on index 0.
+    final indexed = raw.asMap().entries.toList()
+      ..sort((a, b) {
+        final dateCmp = b.value.allotedDate.compareTo(a.value.allotedDate);
+        if (dateCmp != 0) return dateCmp;
+        return a.key.compareTo(b.key);
+      });
+    setState(() => _trades = indexed.map((e) => e.value).toList());
+  }
 
   Future<void> _addTrade() async {
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) =>
           _TradeFormSheet(storage: widget.storage, onSaved: _reload),
@@ -53,34 +69,58 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   }
 
   Future<void> _markSold(AllotedTrade trade) async {
-    await showModalBottomSheet(
+    final messenger = ScaffoldMessenger.of(context);
+    final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) =>
           _SellSheet(trade: trade, storage: widget.storage, onSaved: _reload),
     );
+    if (saved != true || !mounted) return;
+    HapticFeedback.mediumImpact();
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          persist: false,
+          content: Text('${trade.symbol} marked as sold'),
+          action: SnackBarAction(
+            label: 'Undo',
+            textColor: Colors.white,
+            onPressed: () async {
+              await widget.storage.saveTrade(trade);
+              if (mounted) _reload();
+            },
+          ),
+        ),
+      );
   }
 
   Future<void> _delete(AllotedTrade t) async {
+    final messenger = ScaffoldMessenger.of(context);
     await widget.storage.deleteTrade(t.id);
     if (!mounted) return;
     _reload();
     HapticFeedback.mediumImpact();
     final symbol = t.symbol;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$symbol removed'),
-        action: SnackBarAction(
-          label: 'Undo',
-          textColor: Colors.white,
-          onPressed: () async {
-            await widget.storage.saveTrade(t);
-            if (mounted) _reload();
-          },
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          persist: false,
+          content: Text('$symbol removed'),
+          action: SnackBarAction(
+            label: 'Undo',
+            textColor: Colors.white,
+            onPressed: () async {
+              await widget.storage.saveTrade(t);
+              if (mounted) _reload();
+            },
+          ),
         ),
-      ),
-    );
+      );
   }
 
   double get _avgReturn {
@@ -92,14 +132,17 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   @override
   Widget build(BuildContext context) {
     final fmt = _portfolioIntFmt;
+    final priceFmt = _portfolioPriceFmt;
     final summary = summarizePortfolio(_trades);
     final holdings = summary.totalTradeCount - summary.soldTradeCount;
     final hasSold = summary.soldTradeCount > 0;
     final avgReturn = _avgReturn;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       backgroundColor: context.appBg,
       appBar: AppBar(
+        titleSpacing: 4,
         title: const Text('Portfolio'),
         leading: IconButton(
           icon: Icon(Icons.arrow_back_rounded, color: context.appInk),
@@ -120,74 +163,76 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
-                // ── Hero realized P&L ────────────────────────────────────
-                _PortfolioHeroCard(
-                  realizedProfit: summary.realizedProfit,
-                  roiPercent: summary.realizedRoiPercent,
-                  soldCount: summary.soldTradeCount,
-                  totalCount: summary.totalTradeCount,
-                  fmt: fmt,
-                ),
-                const SizedBox(height: 12),
-
-                // ── Metric tiles ─────────────────────────────────────────
-                Row(
-                  children: [
-                    Expanded(
-                      child: _SummaryCard(
-                        label: 'Invested',
-                        value: 'Rs. ${fmt.format(summary.unrealizedInvested)}',
-                        sub: '$holdings holding',
-                        icon: Icons.account_balance_wallet_outlined,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _SummaryCard(
-                        label: 'Total Allotted',
-                        value: '${summary.totalTradeCount} IPOs',
-                        sub: 'across all accounts',
-                        icon: Icons.checklist_rounded,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _SummaryCard(
-                        label: 'Avg Return',
-                        value: hasSold ? '${avgReturn.toStringAsFixed(1)}%' : '—',
-                        valueColor: hasSold
-                            ? (avgReturn >= 0
-                                  ? context.appSuccess
-                                  : context.appError)
-                            : null,
-                        sub: 'on sold IPOs',
-                        icon: Icons.percent_rounded,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _SummaryCard(
-                        label: 'Sold',
-                        value: '${summary.soldTradeCount}',
-                        sub: 'closed trades',
-                        icon: Icons.task_alt_rounded,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-
                 if (_trades.isEmpty)
                   _EmptyPortfolio(onAdd: _addTrade)
                 else ...[
+                  // ── Hero realized P&L ──────────────────────────────────
+                  _PortfolioHeroCard(
+                    realizedProfit: summary.realizedProfit,
+                    roiPercent: summary.realizedRoiPercent,
+                    soldCount: summary.soldTradeCount,
+                    totalCount: summary.totalTradeCount,
+                    fmt: priceFmt,
+                  ),
+                  const SizedBox(height: 12),
+
+                  // ── Metric tiles ───────────────────────────────────────
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _SummaryCard(
+                          label: 'Invested',
+                          value: 'Rs. ${fmt.format(summary.unrealizedInvested)}',
+                          sub: '$holdings holding',
+                          icon: Icons.account_balance_wallet_outlined,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _SummaryCard(
+                          label: 'Total Allotted',
+                          value:
+                              '${summary.totalTradeCount} ${summary.totalTradeCount == 1 ? 'IPO' : 'IPOs'}',
+                          sub: 'across all accounts',
+                          icon: Icons.checklist_rounded,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _SummaryCard(
+                          label: 'Avg Return',
+                          value:
+                              hasSold ? '${avgReturn.toStringAsFixed(1)}%' : '—',
+                          valueColor: hasSold
+                              ? (avgReturn >= 0
+                                    ? context.appSuccess
+                                    : context.appError)
+                              : null,
+                          sub: 'on sold IPOs',
+                          icon: Icons.percent_rounded,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _SummaryCard(
+                          label: 'Sold',
+                          value: '${summary.soldTradeCount}',
+                          sub: 'closed trades',
+                          icon: Icons.task_alt_rounded,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+
                   SectionHeader(
                     title: 'Trade History',
                     trailing: Text(
-                      '${_trades.length} records',
+                      '${_trades.length} ${_trades.length == 1 ? 'trade' : 'trades'}',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
@@ -207,7 +252,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 80),
+                SizedBox(height: 80 + bottomPad),
               ]),
             ),
           ),
@@ -252,14 +297,7 @@ class _PortfolioHeroCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            context.appAccent.withValues(alpha: context.isDark ? 0.22 : 0.12),
-            context.appSurface,
-          ],
-        ),
+        gradient: context.appHeroGradient,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: context.appBorder),
         boxShadow: context.appCardShadow,
@@ -298,33 +336,30 @@ class _PortfolioHeroCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
-          Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (hasSold)
-                StatusBadge(
-                  label:
-                      '${roiPercent >= 0 ? '+' : ''}${roiPercent.toStringAsFixed(1)}% ROI',
-                  type: roiType,
-                  icon: roiPercent < 0
-                      ? Icons.trending_down_rounded
-                      : Icons.trending_up_rounded,
-                )
-              else
-                const StatusBadge(
-                  label: 'No realized returns yet',
-                  type: StatusType.neutral,
-                ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  '$soldCount sold · $holdings holding · $totalCount total',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: context.appInkMuted,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              hasSold
+                  ? StatusBadge(
+                      label:
+                          '${roiPercent >= 0 ? '+' : ''}${roiPercent.toStringAsFixed(1)}% ROI',
+                      type: roiType,
+                      icon: roiPercent < 0
+                          ? Icons.trending_down_rounded
+                          : Icons.trending_up_rounded,
+                    )
+                  : const StatusBadge(
+                      label: 'No realized returns yet',
+                      type: StatusType.neutral,
+                    ),
+              Text(
+                '$soldCount sold · $holdings holding · $totalCount total',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: context.appInkMuted,
                 ),
               ),
             ],
@@ -432,7 +467,7 @@ class _TradeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = _portfolioIntFmt;
+    final fmt = _portfolioPriceFmt;
     final dateFmt = _portfolioDateFmt;
     final rev = trade.revenue;
     final returnPct = trade.returnPct;
@@ -446,8 +481,10 @@ class _TradeCard extends StatelessWidget {
         (rawSymbol.length > 4 ? rawSymbol.substring(0, 4) : rawSymbol)
             .toUpperCase();
     final companyName = trade.companyName;
-    final accountName = trade.accountName;
+    final accountName = trade.accountName.trim();
     final dateText = dateFmt.format(trade.allotedDate);
+    final subtitleText =
+        accountName.isEmpty ? dateText : '$accountName · $dateText';
     final shares = '${trade.sharesAllotted}';
     final issuePrice = 'Rs. ${fmt.format(trade.issuePrice)}';
     final soldPrice = trade.soldPrice;
@@ -541,7 +578,7 @@ class _TradeCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          '$accountName · $dateText',
+                          subtitleText,
                           style: TextStyle(
                             fontSize: 12,
                             color: context.appInkMuted,
@@ -623,7 +660,7 @@ class _TradeCard extends StatelessWidget {
                       style: TextButton.styleFrom(
                         foregroundColor: context.appAccent,
                         backgroundColor: context.appAccentLight,
-                        textStyle: const TextStyle(
+                        textStyle: AppTheme.sans(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                         ),
@@ -716,17 +753,46 @@ class _TradeFormSheet extends StatefulWidget {
 
 class _TradeFormSheetState extends State<_TradeFormSheet> {
   final _formKey = GlobalKey<FormState>();
+  final _companyKey = GlobalKey<FormFieldState<String>>();
+  final _symbolKey = GlobalKey<FormFieldState<String>>();
+  final _sharesKey = GlobalKey<FormFieldState<String>>();
+  final _priceKey = GlobalKey<FormFieldState<String>>();
+  final _dateKey = GlobalKey();
   final _company = TextEditingController();
   final _symbol = TextEditingController();
   final _shares = TextEditingController();
   final _price = TextEditingController();
+  final _companyFocus = FocusNode();
+  final _symbolFocus = FocusNode();
+  final _sharesFocus = FocusNode();
+  final _priceFocus = FocusNode();
+  late final List<Account> _accounts;
   String _accountId = '';
   String _accountName = '';
   String _ipoType = 'IPO';
-  DateTime _date = DateTime.now();
+  DateTime? _date;
+  bool _autoValidate = false;
+  bool _dateError = false;
   bool _saving = false;
+  String? _error;
 
-  static const _types = ['IPO', 'FPO', 'RIGHT', 'DEBENTURE', 'MUTUAL_FUND'];
+  static const _typeLabels = <String, String>{
+    'IPO': 'IPO',
+    'FPO': 'FPO',
+    'RIGHT': 'Right share',
+    'DEBENTURE': 'Debenture',
+    'MUTUAL_FUND': 'Mutual fund',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _accounts = widget.storage.getAccounts();
+    if (_accounts.length == 1) {
+      _accountId = _accounts.first.id;
+      _accountName = _accounts.first.name;
+    }
+  }
 
   @override
   void dispose() {
@@ -734,20 +800,67 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
     _symbol.dispose();
     _shares.dispose();
     _price.dispose();
+    _companyFocus.dispose();
+    _symbolFocus.dispose();
+    _sharesFocus.dispose();
+    _priceFocus.dispose();
     super.dispose();
   }
 
+  (BuildContext?, FocusNode?) _firstInvalidTarget(
+    Set<FormFieldState<dynamic>> invalid,
+  ) {
+    final ordered = [
+      (_companyKey, _companyFocus),
+      (_symbolKey, _symbolFocus),
+      (_sharesKey, _sharesFocus),
+      (_priceKey, _priceFocus),
+    ];
+    for (final (key, focus) in ordered) {
+      final state = key.currentState;
+      if (state != null && invalid.contains(state)) {
+        return (state.context, focus);
+      }
+    }
+    if (invalid.isNotEmpty) {
+      return (invalid.first.context, null);
+    }
+    return (_dateKey.currentContext, null);
+  }
+
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_saving) return;
+    setState(() {
+      _autoValidate = true;
+      _dateError = _date == null;
+      _error = null;
+    });
+    final invalid = _formKey.currentState!.validateGranularly();
+    final selectedDate = _date;
+    if (invalid.isNotEmpty || selectedDate == null) {
+      HapticFeedback.lightImpact();
+      final (targetContext, targetFocus) = _firstInvalidTarget(invalid);
+      if (targetFocus != null) {
+        targetFocus.requestFocus();
+      } else {
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
+      if (targetContext != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            targetContext,
+            alignment: 0.2,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
+          ),
+        );
+      }
       return;
     }
-    if (_accountId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select an account')),
-      );
-      return;
-    }
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     final trade = AllotedTrade(
       id: const Uuid().v4(),
       accountId: _accountId,
@@ -758,20 +871,34 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
       ipoType: _ipoType,
       sharesAllotted: int.parse(_shares.text.trim()),
       issuePrice: double.parse(_price.text.trim()),
-      allotedDate: _date,
+      allotedDate: selectedDate,
     );
-    await widget.storage.saveTrade(trade);
-    if (!mounted) return;
+    var saved = false;
+    try {
+      await widget.storage.saveTrade(trade);
+      saved = true;
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Could not save. Try again.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
+    if (!saved || !mounted) return;
     widget.onSaved();
     Navigator.pop(context);
   }
 
   @override
   Widget build(BuildContext context) {
-    final accounts = widget.storage.getAccounts();
-    final vi = MediaQuery.of(context).viewInsets.bottom;
-    final bottomInset = MediaQuery.of(context).padding.bottom;
-    final dateText = DateFormat('MMM d, yyyy').format(_date);
+    final vi = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final selectedDate = _date;
+    final dateText = selectedDate == null
+        ? 'Choose date'
+        : _portfolioDateFmt.format(selectedDate);
     return Container(
       decoration: BoxDecoration(
         color: context.appSurface,
@@ -785,6 +912,9 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
       ),
       child: Form(
         key: _formKey,
+        autovalidateMode: _autoValidate
+            ? AutovalidateMode.onUserInteraction
+            : AutovalidateMode.disabled,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -808,26 +938,13 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Add Allotted Trade',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: context.appInk,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Track an IPO, FPO or right share allotment',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: context.appInkMuted,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      'Add Allotted Trade',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: context.appInk,
+                      ),
                     ),
                   ),
                 ],
@@ -835,11 +952,14 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
               const SizedBox(height: 20),
 
               _SheetField(
+                fieldKey: _companyKey,
+                focusNode: _companyFocus,
                 label: 'Company Name',
                 ctrl: _company,
-                hint: 'e.g. Himalayan Power Partner Ltd.',
                 cap: TextCapitalization.words,
-                validator: (v) => (v ?? '').isEmpty ? 'Required' : null,
+                textInputAction: TextInputAction.next,
+                validator: (v) =>
+                    (v ?? '').trim().isEmpty ? 'Required' : null,
               ),
               const SizedBox(height: 14),
 
@@ -848,10 +968,15 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                 children: [
                   Expanded(
                     child: _SheetField(
+                      fieldKey: _symbolKey,
+                      focusNode: _symbolFocus,
                       label: 'Symbol',
                       ctrl: _symbol,
                       hint: 'e.g. HPL',
-                      validator: (v) => (v ?? '').isEmpty ? 'Required' : null,
+                      cap: TextCapitalization.characters,
+                      textInputAction: TextInputAction.next,
+                      validator: (v) =>
+                          (v ?? '').trim().isEmpty ? 'Required' : null,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -859,7 +984,7 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _FieldLabel(text: 'Type'),
+                        const _FieldLabel(text: 'Type'),
                         const SizedBox(height: 6),
                         DropdownButtonFormField<String>(
                           initialValue: _ipoType,
@@ -870,12 +995,14 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                               vertical: 14,
                             ),
                           ),
-                          items: _types
+                          items: _typeLabels.entries
                               .map(
-                                (t) => DropdownMenuItem(
-                                  value: t,
+                                (e) => DropdownMenuItem(
+                                  value: e.key,
                                   child: Text(
-                                    t,
+                                    e.value,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 13,
                                       color: context.appInk,
@@ -899,13 +1026,18 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                 children: [
                   Expanded(
                     child: _SheetField(
+                      fieldKey: _sharesKey,
+                      focusNode: _sharesFocus,
                       label: 'Shares',
                       ctrl: _shares,
-                      hint: '10',
                       type: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      textInputAction: TextInputAction.next,
                       validator: (v) {
-                        if ((v ?? '').isEmpty) return 'Required';
-                        if (int.tryParse(v!) == null) return 'Invalid';
+                        final parsed = int.tryParse((v ?? '').trim());
+                        if (parsed == null || parsed <= 0) {
+                          return 'Enter a whole number above 0';
+                        }
                         return null;
                       },
                     ),
@@ -913,13 +1045,20 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: _SheetField(
+                      fieldKey: _priceKey,
+                      focusNode: _priceFocus,
                       label: 'Issue Price (Rs.)',
                       ctrl: _price,
-                      hint: '100',
-                      type: TextInputType.number,
+                      type: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                      ],
+                      textInputAction: TextInputAction.next,
                       validator: (v) {
-                        if ((v ?? '').isEmpty) return 'Required';
-                        if (double.tryParse(v!) == null) return 'Invalid';
+                        final parsed = double.tryParse((v ?? '').trim());
+                        if (parsed == null || !parsed.isFinite || parsed <= 0) {
+                          return 'Enter a price above 0';
+                        }
                         return null;
                       },
                     ),
@@ -928,23 +1067,28 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
               ),
               const SizedBox(height: 14),
 
-              // Account selector
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const _FieldLabel(text: 'Account'),
-                  const SizedBox(height: 6),
-                  DropdownButtonFormField<String>(
-                    initialValue: _accountId.isEmpty ? null : _accountId,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      hintText: 'Select account',
-                      helperText: accounts.isEmpty
-                          ? 'Add an account first in the Accounts tab'
-                          : null,
-                    ),
-                    items: accounts
-                        .map(
+              if (_accounts.isNotEmpty) ...[
+                // Account selector
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _FieldLabel(text: 'Account (optional)'),
+                    const SizedBox(height: 6),
+                    DropdownButtonFormField<String>(
+                      initialValue: _accountId,
+                      isExpanded: true,
+                      items: [
+                        DropdownMenuItem(
+                          value: '',
+                          child: Text(
+                            'No account',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: context.appInkMuted,
+                            ),
+                          ),
+                        ),
+                        ..._accounts.map(
                           (a) => DropdownMenuItem(
                             value: a.id,
                             child: Text(
@@ -956,78 +1100,72 @@ class _TradeFormSheetState extends State<_TradeFormSheet> {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                        )
-                        .toList(),
-                    onChanged: (v) {
-                      if (v == null) return;
-                      final a = accounts.firstWhere((x) => x.id == v);
-                      setState(() {
-                        _accountId = a.id;
-                        _accountName = a.name;
-                      });
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v == null || v.isEmpty) {
+                          setState(() {
+                            _accountId = '';
+                            _accountName = '';
+                          });
+                          return;
+                        }
+                        final a = _accounts.firstWhere((x) => x.id == v);
+                        setState(() {
+                          _accountId = a.id;
+                          _accountName = a.name;
+                        });
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+              ],
 
               // Date picker
               Column(
+                key: _dateKey,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const _FieldLabel(text: 'Allotment Date'),
                   const SizedBox(height: 6),
-                  GestureDetector(
+                  _DateSelectorTile(
+                    dateText: dateText,
+                    isPlaceholder: selectedDate == null,
+                    errorText: (_dateError && selectedDate == null)
+                        ? 'Choose the allotment date'
+                        : null,
                     onTap: () async {
+                      final now = DateTime.now();
                       final d = await showDatePicker(
                         context: context,
-                        initialDate: _date,
+                        initialDate: _date ?? now,
                         firstDate: DateTime(2010),
-                        lastDate: DateTime.now(),
+                        lastDate: now,
                       );
                       if (d != null && mounted) {
-                        setState(() => _date = d);
+                        setState(() {
+                          _date = d;
+                          _dateError = false;
+                        });
                       }
                     },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 14,
-                      ),
-                      decoration: BoxDecoration(
-                        color: context.appSurfaceAlt,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: context.appBorder),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.calendar_today_outlined,
-                            size: 16,
-                            color: context.appInkMuted,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              dateText,
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: context.appInk,
-                              ),
-                            ),
-                          ),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 18,
-                            color: context.appInkLight,
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 24),
+
+              if (_error != null) ...[
+                Text(
+                  _error!,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: context.appError,
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
 
               SizedBox(
                 width: double.infinity,
@@ -1075,6 +1213,8 @@ class _SellSheetState extends State<_SellSheet> {
   final _priceCtrl = TextEditingController();
   DateTime _soldDate = DateTime.now();
   bool _saving = false;
+  String? _priceError;
+  String? _saveError;
 
   @override
   void dispose() {
@@ -1082,26 +1222,51 @@ class _SellSheetState extends State<_SellSheet> {
     super.dispose();
   }
 
-  Future<void> _save() async {
+  double? _validPrice() {
     final parsed = double.tryParse(_priceCtrl.text.trim());
-    if (parsed == null) return;
-    setState(() => _saving = true);
+    if (parsed == null || !parsed.isFinite || parsed <= 0) return null;
+    return parsed;
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final parsed = _validPrice();
+    if (parsed == null) {
+      setState(() => _priceError = 'Enter a price above 0');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
     final updated = widget.trade.copyWith(
       sold: true,
       soldPrice: parsed,
       soldDate: _soldDate,
     );
-    await widget.storage.saveTrade(updated);
-    if (!mounted) return;
+    var saved = false;
+    try {
+      await widget.storage.saveTrade(updated);
+      saved = true;
+    } catch (_) {
+      if (mounted) {
+        setState(() => _saveError = 'Could not save. Try again.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
+    if (!saved || !mounted) return;
     widget.onSaved();
-    Navigator.pop(context);
+    Navigator.pop(context, true);
   }
 
   @override
   Widget build(BuildContext context) {
-    final vi = MediaQuery.of(context).viewInsets.bottom;
-    final bottomInset = MediaQuery.of(context).padding.bottom;
-    final parsed = double.tryParse(_priceCtrl.text.trim());
+    final vi = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final parsed = _validPrice();
     final hasPreview = parsed != null;
     final effectivePrice = parsed ?? widget.trade.issuePrice;
     final rev =
@@ -1115,10 +1280,10 @@ class _SellSheetState extends State<_SellSheet> {
     final isPos = rev >= 0;
     final symbol = widget.trade.symbol;
     final sharesText = '${widget.trade.sharesAllotted}';
-    final issueText = widget.trade.issuePrice.toStringAsFixed(0);
+    final issueText = _portfolioPriceFmt.format(widget.trade.issuePrice);
     final soldDateText = DateFormat('MMM d, yyyy').format(_soldDate);
     final revText =
-        '${isPos ? '+' : '-'}Rs. ${NumberFormat('#,##0').format(rev.abs())}';
+        '${isPos ? '+' : '-'}Rs. ${_portfolioPriceFmt.format(rev.abs())}';
     final pctText = '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}% return';
 
     return Container(
@@ -1185,10 +1350,20 @@ class _SellSheetState extends State<_SellSheet> {
             const SizedBox(height: 6),
             TextField(
               controller: _priceCtrl,
-              keyboardType: TextInputType.number,
-              onChanged: (_) => setState(() {}),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+              ],
+              onChanged: (_) => setState(() {
+                if (_priceError != null && _validPrice() != null) {
+                  _priceError = null;
+                }
+              }),
               style: TextStyle(fontSize: 14, color: context.appInk),
-              decoration: const InputDecoration(hintText: 'e.g. 350'),
+              decoration: InputDecoration(
+                hintText: 'e.g. 350',
+                errorText: _priceError,
+              ),
             ),
             const SizedBox(height: 12),
 
@@ -1240,7 +1415,8 @@ class _SellSheetState extends State<_SellSheet> {
             // Sell date
             const _FieldLabel(text: 'Sold Date'),
             const SizedBox(height: 6),
-            GestureDetector(
+            _DateSelectorTile(
+              dateText: soldDateText,
               onTap: () async {
                 final d = await showDatePicker(
                   context: context,
@@ -1252,43 +1428,20 @@ class _SellSheetState extends State<_SellSheet> {
                   setState(() => _soldDate = d);
                 }
               },
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 14,
-                ),
-                decoration: BoxDecoration(
-                  color: context.appSurfaceAlt,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: context.appBorder),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.calendar_today_outlined,
-                      size: 16,
-                      color: context.appInkMuted,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        soldDateText,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: context.appInk,
-                        ),
-                      ),
-                    ),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 18,
-                      color: context.appInkLight,
-                    ),
-                  ],
-                ),
-              ),
             ),
             const SizedBox(height: 24),
+
+            if (_saveError != null) ...[
+              Text(
+                _saveError!,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: context.appError,
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
 
             SizedBox(
               width: double.infinity,
@@ -1316,6 +1469,92 @@ class _SellSheetState extends State<_SellSheet> {
   }
 }
 
+class _DateSelectorTile extends StatelessWidget {
+  final String dateText;
+  final bool isPlaceholder;
+  final String? errorText;
+  final VoidCallback onTap;
+  const _DateSelectorTile({
+    required this.dateText,
+    this.isPlaceholder = false,
+    this.errorText,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(12);
+    final err = errorText;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          button: true,
+          child: Material(
+            color: context.appSurfaceAlt,
+            borderRadius: radius,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: radius,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 14,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: err != null ? context.appError : context.appBorder,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.calendar_today_outlined,
+                      size: 16,
+                      color: context.appInkMuted,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        dateText,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: isPlaceholder
+                              ? context.appInkMuted
+                              : context.appInk,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: context.appInkLight,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (err != null) ...[
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(left: 12),
+            child: Text(
+              err,
+              style: TextStyle(
+                fontSize: 12,
+                color: context.appError,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _FieldLabel extends StatelessWidget {
   final String text;
   const _FieldLabel({required this.text});
@@ -1334,18 +1573,26 @@ class _FieldLabel extends StatelessWidget {
 }
 
 class _SheetField extends StatelessWidget {
+  final Key? fieldKey;
+  final FocusNode? focusNode;
   final String label;
   final TextEditingController ctrl;
   final String? hint;
   final TextInputType? type;
   final TextCapitalization cap;
+  final List<TextInputFormatter>? inputFormatters;
+  final TextInputAction? textInputAction;
   final String? Function(String?)? validator;
   const _SheetField({
+    this.fieldKey,
+    this.focusNode,
     required this.label,
     required this.ctrl,
     this.hint,
     this.type,
     this.cap = TextCapitalization.none,
+    this.inputFormatters,
+    this.textInputAction,
     this.validator,
   });
 
@@ -1357,12 +1604,19 @@ class _SheetField extends StatelessWidget {
         _FieldLabel(text: label),
         const SizedBox(height: 6),
         TextFormField(
+          key: fieldKey,
+          focusNode: focusNode,
           controller: ctrl,
           keyboardType: type,
           textCapitalization: cap,
+          inputFormatters: inputFormatters,
+          textInputAction: textInputAction,
           style: TextStyle(fontSize: 14, color: context.appInk),
           validator: validator,
-          decoration: InputDecoration(hintText: hint),
+          decoration: InputDecoration(
+            hintText: hint,
+            errorMaxLines: 2,
+          ),
         ),
       ],
     );

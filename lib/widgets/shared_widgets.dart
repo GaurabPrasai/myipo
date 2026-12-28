@@ -1,6 +1,21 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
+/// Maps a raw issue type string to a human-friendly display label.
+String issueTypeLabel(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  final normalized = trimmed.toUpperCase().replaceAll(RegExp(r'[\s_]+'), '_');
+  return switch (normalized) {
+    'IPO' => 'IPO',
+    'FPO' => 'FPO',
+    'RIGHT' || 'RIGHT_SHARE' => 'Right share',
+    'DEBENTURE' => 'Debenture',
+    'MUTUAL_FUND' => 'Mutual fund',
+    _ => trimmed,
+  };
+}
+
 // ── Tag chip ──────────────────────────────────────────────────────────────────
 class TagChip extends StatelessWidget {
   final String label;
@@ -31,14 +46,18 @@ class TagChip extends StatelessWidget {
             Icon(icon, size: 11, color: fg),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: fg,
-              letterSpacing: 0.2,
-              height: 1.1,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: fg,
+                letterSpacing: 0.2,
+                height: 1.1,
+              ),
             ),
           ),
         ],
@@ -81,13 +100,17 @@ class StatusBadge extends StatelessWidget {
             Icon(icon, size: 11, color: fg),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: fg,
-              height: 1.1,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: fg,
+                height: 1.1,
+              ),
             ),
           ),
         ],
@@ -108,16 +131,20 @@ class SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Text(
-          title.toUpperCase(),
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.15,
-            color: context.appInkMuted,
+        Expanded(
+          child: Text(
+            title.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.15,
+              color: context.appInkMuted,
+            ),
           ),
         ),
-        if (trailing != null) ...[const Spacer(), trailing!],
+        if (trailing != null) ...[const SizedBox(width: 8), trailing!],
       ],
     );
   }
@@ -409,7 +436,7 @@ class NoticeBanner extends StatelessWidget {
 
   const NoticeBanner({
     super.key,
-    required this.message,
+    this.message = '',
     this.title,
     this.icon,
     this.color,
@@ -421,6 +448,7 @@ class NoticeBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = color ?? context.appAccent;
     final bg = background ?? context.appAccentLight;
+    final hasMessage = message.trim().isNotEmpty;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -429,13 +457,16 @@ class NoticeBanner extends StatelessWidget {
         border: Border.all(color: fg.withValues(alpha: 0.22)),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: action != null && !hasMessage
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
         children: [
           Icon(icon ?? Icons.info_outline_rounded, size: 17, color: fg),
           const SizedBox(width: 9),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 if (title != null) ...[
                   Text(
@@ -446,17 +477,18 @@ class NoticeBanner extends StatelessWidget {
                       color: fg,
                     ),
                   ),
-                  const SizedBox(height: 2),
+                  if (hasMessage) const SizedBox(height: 2),
                 ],
-                Text(
-                  message,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.35,
-                    fontWeight: FontWeight.w500,
-                    color: fg,
+                if (hasMessage)
+                  Text(
+                    message,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.35,
+                      fontWeight: FontWeight.w500,
+                      color: fg,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -521,28 +553,32 @@ class SegmentedTabs extends StatelessWidget {
         children: labels.asMap().entries.map((e) {
           final active = e.key == selectedIndex;
           return Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onChanged(e.key),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                padding: const EdgeInsets.symmetric(vertical: 9),
-                decoration: BoxDecoration(
-                  color: active ? context.appSurface : Colors.transparent,
-                  borderRadius: BorderRadius.circular(9),
-                  border: active
-                      ? Border.all(color: context.appBorder)
-                      : null,
-                  boxShadow: active ? context.appCardShadow : null,
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  e.value,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                    color: active ? context.appInk : context.appInkMuted,
+            child: Semantics(
+              button: true,
+              selected: active,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChanged(e.key),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  decoration: BoxDecoration(
+                    color: active ? context.appSurface : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    border: active
+                        ? Border.all(color: context.appBorder)
+                        : null,
+                    boxShadow: active ? context.appCardShadow : null,
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    e.value,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: active ? context.appInk : context.appInkMuted,
+                    ),
                   ),
                 ),
               ),
