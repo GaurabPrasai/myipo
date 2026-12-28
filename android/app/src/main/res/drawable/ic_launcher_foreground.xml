@@ -27,11 +27,11 @@
         <path
             android:pathData="M73,72 L73,53"
             android:strokeWidth="7.8"
-            android:strokeColor="#4CC38A"
+            android:strokeColor="#D4F46E"
             android:strokeLineCap="round"
             android:fillColor="#00000000" />
         <path
             android:pathData="M50,72m-4.2,0a4.2,4.2 0,1 1,8.4 0a4.2,4.2 0,1 1,-8.4 0"
-            android:fillColor="#4CC38A" />
+            android:fillColor="#D4F46E" />
     </group>
 </vector>

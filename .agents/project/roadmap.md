@@ -85,10 +85,12 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
   - Enabled R8 minification & resource shrinking with plugin keep rules in `android/app/proguard-rules.pro`.
   - Hardened `AppLockGate` with a 30s background grace timeout and re-auth before revealing passwords/PINs (Phase A).
   - Verified obfuscated release APK & AAB builds with `--obfuscate --split-debug-info=build/symbols` (gitignored).
-  - *Pre-publish TODO:* Generate real upload keystore (`android/key.properties` + `upload-keystore.jks`) and replace default Flutter launcher icons & splash screen with final `myipo` artwork before Play Store upload.
+  - *Pre-publish TODO:* Generate real upload keystore (`android/key.properties` + `upload-keystore.jks`) before Play Store upload.
 - [x] **Green redesign**
   - Every screen restyled to the green design, with the new tab order.
 - [x] **Automatic result checking by default**
   - "Check a BOID" runs the on-device bulk check automatically; the CDSC web page opens only for a manual check after automatic checking fails.
+- [x] **Logo in the green theme**
+  - Kept the rising-M logo and moved it from royal blue to hero green `#153F35` with a white and lime `#D4F46E` mark, across the launcher, notification, splash, app header, iOS, macOS, web and Windows icons. Vector master: `branding/myipo_icon.svg`.
 - [ ] **Future v2 candidates (keep out of MVP)**
   - Watchlist + custom price alerts (Worker Cron -> FCM), lightweight OHLCV charts (TradingView Lightweight Charts), dividend history & promoter lock-in tracker, optional Google Play Billing strictly for server-costly features.
