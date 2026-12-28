@@ -6,7 +6,7 @@ This document captures what already exists in `myipo`, the concrete bugs/debt fo
 
 ## 1. Current Implemented Foundation
 - **Shell & Theming (`lib/main.dart`, `lib/theme/app_theme.dart`):**
-  - 5-tab `MainShell` (`IndexedStack` + bottom nav): Overview (`DashboardScreen`), Apply (`BulkApplyScreen`), Results (`BulkResultScreen`), Accounts (`AccountsScreen`), Settings (`SettingsScreen`).
+  - 5-tab `MainShell` (`IndexedStack` + bottom nav): Home (`DashboardScreen`), Apply (`BulkApplyScreen`), Results (`BulkResultScreen`), Portfolio (`PortfolioScreen`), Accounts (`AccountsScreen`). Calendar and Settings open from the shared `AppHeader`.
   - `ThemeNotifier` (`provider` + `Selector<ThemeNotifier, ThemeMode>`) with system-brightness fallback and light/dark palettes.
   - **Root `AppLockGate` (`local_auth`):** Gates app launch and resume (`WidgetsBindingObserver`) when biometric lock is enabled — a stronger baseline than competitors that only gate isolated actions.
 - **Core Screens & Widgets:**
