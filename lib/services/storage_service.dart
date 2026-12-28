@@ -608,9 +608,7 @@ class StorageService extends ChangeNotifier {
         continue;
       }
       localIds[incoming.id] = existing.id;
-      final fillsMissingLogin =
-          !existing.hasCredentials && incoming.hasCredentials;
-      if (overwrite || fillsMissingLogin) {
+      if (overwrite) {
         final merged = incoming.copyWith(id: existing.id);
         accounts[accounts.indexOf(existing)] = merged;
         changedAccounts.add(merged);

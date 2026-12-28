@@ -119,10 +119,21 @@ void main() {
     expect(storage.getTrades(), hasLength(1));
   });
 
-  test('fills in a login that the phone has lost', () async {
+  test('never changes or removes saved items unless told to', () async {
     await storage.saveAccount(_account('old', password: ''));
+    await storage.saveAccount(_account('mine', demat: '1301120000000077'));
+    await storage.saveTrade(_trade('mine', accountId: 'mine'));
+    final accounts = [for (final a in storage.getAccounts()) a.toJson()];
+
     await storage.restoreBackup(backup);
-    expect(storage.getAccount('old')!.password, 'pw');
+    expect(
+      [for (final a in storage.getAccounts().take(2)) a.toJson()],
+      accounts,
+    );
+
+    await storage.restoreBackup(backup, overwrite: true);
+    expect(storage.getAccount('mine')!.toJson(), accounts[1]);
+    expect(storage.getTrades().map((t) => t.id), containsAll(['mine', 't']));
   });
 
   test('a failed restore changes nothing', () async {
