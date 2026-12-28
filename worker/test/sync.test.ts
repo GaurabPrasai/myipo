@@ -116,6 +116,19 @@ describe('runSync alerts', () => {
     expect(await sync()).toEqual([]);
   });
 
+  it('stays quiet about old results when CDSC answers for the first time', async () => {
+    const late = cdsc;
+    cdsc = null;
+    primary!.push(issue(4, 'VLB', { resultPublishedDate: '2026-02-01' }));
+    await sync();
+    await sync();
+    cdsc = late;
+    primary!.push(issue(3, 'NEW', { closingDate: '2026-12-29' }));
+    expect(await sync()).toEqual(['ipo_open:NEW']);
+    cdsc = [...late!, result(92, 'AAA')];
+    expect(await sync()).toEqual(['ipo_result:AAA']);
+  });
+
   it('closes a reused issue by date during a long outage', async () => {
     await sync();
     primary = null;

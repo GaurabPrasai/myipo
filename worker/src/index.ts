@@ -81,7 +81,7 @@ async function loadAlertLedger(
   stored: AlertLedger | null,
   now: Date,
 ): Promise<AlertLedger> {
-  if (stored) return stored;
+  if (stored) return { ...stored };
   const closingIds =
     (await env.MYIPO_KV.get<string[]>(KV_CLOSING_SENT, 'json')) ?? [];
   const today = nepalToday(now);
@@ -138,9 +138,13 @@ export async function runSync(
       : refreshIssueStatuses(lastPrimary, now),
     cdscIssues.length > 0 ? cdscIssues : lastCdsc,
   );
-  const firstDataFromSource =
-    (primaryIssues.length > 0 && lastPrimary.length === 0) ||
-    (cdscIssues.length > 0 && lastCdsc.length === 0);
+  const isFirstPrimary = primaryIssues.length > 0 && lastPrimary.length === 0;
+
+  const priorLedger = await loadAlertLedger(env, storedLedger, now);
+  if (cdscIssues.length > 0 && storedCdsc === null) {
+    // The first CDSC list holds every past result, so none of it is news.
+    for (const { id } of cdscIssues) priorLedger[`result:${id}`] = nepalToday(now);
+  }
 
   if (primaryIssues.length > 0) {
     await putIfChanged(env, KV_SOURCE_PRIMARY, storedPrimary, primaryIssues);
@@ -182,8 +186,8 @@ export async function runSync(
     prevIssues,
     mergedIssues,
     now,
-    await loadAlertLedger(env, storedLedger, now),
-    firstDataFromSource,
+    priorLedger,
+    isFirstPrimary,
   );
   await putIfChanged(env, KV_ALERT_LEDGER, storedLedger, ledger);
 
