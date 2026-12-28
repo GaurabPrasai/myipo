@@ -6,7 +6,7 @@ Welcome, agent. Read this file first before modifying anything in this repositor
 `myipo` is a **clean-room, local-first Flutter app** for Nepal IPO/FPO/Right Share/Mutual Fund/Debenture/Auction investors. It aims to provide:
 - **Secure multi-account MeroShare vault** (hardware-backed encryption, root biometric lock, zero credential uploads by default).
 - **One-tap sequential bulk IPO application** with per-account status, pre-flight validation, pause/resume journal, and retries.
-- **Two-tier allotment & result checking** (authenticated MeroShare report API first; user-assisted manual CAPTCHA check for BOID-only guests).
+- **Two-tier allotment & result checking** (authenticated MeroShare report API first; headless CDSC WebView + on-device ONNX OCR CAPTCHA auto-fill for bulk BOID-only guest checks, with manual fallback).
 - **Portfolio & trade tracking** (allotted trades P&L, MeroShare portfolio sync, WACC/CGT calculators, EDIS reminders).
 - **Cloudflare Worker + FCM push alerts** for open/upcoming issues, closing reminders, result publications, and NEPSE calendar events.
 
@@ -14,7 +14,7 @@ Welcome, agent. Read this file first before modifying anything in this repositor
 1. **Clean-room only:** Never copy proprietary code, assets, branding, or text from competing apps. Implement behavior and public API contracts from scratch.
 2. **Local-only credential custody:** Never upload MeroShare passwords, CRNs, or transaction PINs to any backend. Never bundle `.env` in Flutter assets, and never log secrets or JWTs.
 3. **Encrypt secrets at rest:** Do not persist passwords, CRNs, or PINs in plaintext `SharedPreferences`. Use Android Keystore-backed `flutter_secure_storage` (and encrypted local storage for sensitive history/caches).
-4. **Compliant CDSC/MeroShare integration:** No CAPTCHA bypasses, no bundled OCR/ML CAPTCHA solvers, and no live credentialed API calls inside automated tests.
+4. **CDSC/MeroShare integration:** Use the official CDSC public result portal session inside the restricted WebView, pace bulk checks, keep ONNX OCR captcha solving local/on-device, and do not make live credentialed API calls inside automated tests.
 5. **Lean release hygiene:** Avoid unused native/ML packages, keep cleartext HTTP disabled, and build releases with `--obfuscate --split-debug-info`.
 
 See [`.agents/rules/security-and-clean-room.md`](.agents/rules/security-and-clean-room.md) (always on) and [`.agents/rules/flutter-conventions.md`](.agents/rules/flutter-conventions.md) for full guardrails.

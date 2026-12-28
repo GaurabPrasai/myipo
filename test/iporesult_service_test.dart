@@ -66,6 +66,27 @@ void main() {
       expect(session.captchaData, 'data:image/png;base64,QUJD');
     });
 
+    test('parses nested captchaData object from CDSC', () async {
+      final service = _service((_) async {
+        return _json({
+          'status': 200,
+          'body': {
+            'companyShareList': [
+              {'id': 7, 'name': 'Nested Issue', 'isFileUploaded': true},
+            ],
+            'captchaData': {
+              'captcha': 'QUJDRA==',
+              'captchaIdentifier': 'cap-nested',
+            },
+          },
+        });
+      });
+
+      final session = await service.fetchGuestIssues();
+      expect(session.captchaIdentifier, 'cap-nested');
+      expect(session.captchaData, 'QUJDRA==');
+    });
+
     test('reads root-level captcha keys and nested map captcha', () async {
       final service = _service((_) async {
         return _json({
@@ -226,6 +247,96 @@ void main() {
 
       expect(result.isAllotted, isTrue);
       expect(result.allottedKitta, isNull);
+    });
+
+    test('parses CDSC message-only allotment responses', () async {
+      var call = 0;
+      final service = _service((_) async {
+        call++;
+        if (call == 1) {
+          return _json({
+            'success': true,
+            'message': 'Congratulations! Alloted quantity : 10',
+          });
+        }
+        if (call == 2) {
+          return _json({
+            'success': true,
+            'message': 'Sorry, not alloted for the entered BOID.',
+          });
+        }
+        return _json({
+          'success': false,
+          'message': 'Invalid Captcha Provided. Please try again ',
+        });
+      });
+
+      final allotted = await service.checkGuestResult(
+        companyShareId: '1',
+        boid: '1234567890123456',
+        userCaptcha: '12345',
+        captchaIdentifier: 'cap-1',
+      );
+      expect(allotted.isAllotted, isTrue);
+      expect(allotted.allottedKitta, 10);
+
+      final notAllotted = await service.checkGuestResult(
+        companyShareId: '1',
+        boid: '1234567890123456',
+        userCaptcha: '12345',
+        captchaIdentifier: 'cap-1',
+      );
+      expect(notAllotted.isAllotted, isFalse);
+
+      final invalidCaptcha = await service.checkGuestResult(
+        companyShareId: '1',
+        boid: '1234567890123456',
+        userCaptcha: '00000',
+        captchaIdentifier: 'cap-1',
+      );
+      expect(invalidCaptcha.isAllotted, isNull);
+      expect(invalidCaptcha.displayMessage, contains('Invalid Captcha'));
+    });
+
+    test('classifies only clear allotment wording', () {
+      const cases = <String, bool?>{
+        'Congratulations! Alloted quantity : 10': true,
+        'ALLOTTED': true,
+        'Alloted quantity : 0': false,
+        'Sorry, not alloted for the entered BOID.': false,
+        'NOT_ALLOTED': false,
+        'Not allotted. Applied kitta: 10': false,
+        'Allotment result is not published yet.': null,
+        'Allotment has not been completed for this issue.': null,
+        'Shares have not been allotted for this issue.': null,
+        "Shares haven't been allotted.": null,
+        'Shares will be allotted soon.': null,
+        'Sorry, the service is temporarily unavailable.': null,
+        'Sorry, something went wrong.': null,
+      };
+      cases.forEach((message, expected) {
+        final result = parseGuestResult({'success': true, 'message': message});
+        expect(result.isAllotted, expected, reason: message);
+      });
+      expect(parseGuestResult({'success': true}).isAllotted, isNull);
+    });
+
+    test('does not treat pending allotment messages as allotted', () async {
+      final service = _service((_) async {
+        return _json({
+          'success': true,
+          'message': 'Allotment result is not published yet',
+        });
+      });
+
+      final result = await service.checkGuestResult(
+        companyShareId: '1',
+        boid: '1234567890123456',
+        userCaptcha: '12345',
+        captchaIdentifier: 'cap-1',
+      );
+      expect(result.isAllotted, isNull);
+      expect(result.displayMessage, 'Allotment result is not published yet');
     });
 
     test('handles explicit boolean and unknown status gracefully', () async {

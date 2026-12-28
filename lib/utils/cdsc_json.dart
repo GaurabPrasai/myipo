@@ -12,10 +12,25 @@ const List<String> cdscWafMarkers = [
   'incident id',
 ];
 
+/// Strong markers that are never part of a normal CDSC JSON payload.
+const List<String> _cdscWafStrongMarkers = [
+  '<html',
+  'tspd',
+  'go.cdsc',
+  'incident id',
+];
+
 /// Returns true if [body] looks like a CDSC WAF/challenge HTML page.
+///
+/// Valid JSON is only treated as a WAF page when it contains a strong marker
+/// (e.g. `tspd`), so normal API messages such as "Request rejected" are not
+/// misclassified as a block page.
 bool isCdscWafBody(String body) {
   final lower = body.toLowerCase();
-  for (final marker in cdscWafMarkers) {
+  final trimmed = lower.trimLeft();
+  final looksLikeJson = trimmed.startsWith('{') || trimmed.startsWith('[');
+  final markers = looksLikeJson ? _cdscWafStrongMarkers : cdscWafMarkers;
+  for (final marker in markers) {
     if (lower.contains(marker)) return true;
   }
   return false;

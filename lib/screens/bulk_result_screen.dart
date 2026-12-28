@@ -8,6 +8,8 @@ import 'package:uuid/uuid.dart';
 import '../models/account.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
+import '../services/captcha_ocr_service.dart';
+import '../services/cdsc_bulk_result_service.dart';
 import '../services/ipo_api_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
@@ -38,6 +40,8 @@ class BulkResultScreen extends StatefulWidget {
   final IpoApiService? apiService;
   final Duration? tier1Delay;
   final Widget Function(BuildContext)? guestWebViewBuilder;
+  final CaptchaOcrEngine? captchaOcrEngine;
+  final CdscPortalClient? cdscPortalClient;
 
   const BulkResultScreen({
     super.key,
@@ -46,6 +50,8 @@ class BulkResultScreen extends StatefulWidget {
     this.apiService,
     this.tier1Delay,
     this.guestWebViewBuilder,
+    this.captchaOcrEngine,
+    this.cdscPortalClient,
   });
 
   @override
@@ -769,6 +775,8 @@ class _BulkResultScreenState extends State<BulkResultScreen>
               }
             },
             webViewBuilder: widget.guestWebViewBuilder,
+            captchaOcrEngine: widget.captchaOcrEngine,
+            cdscPortalClient: widget.cdscPortalClient,
           ),
         ),
       ],

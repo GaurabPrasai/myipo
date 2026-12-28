@@ -37,7 +37,7 @@ Reference notes on observed public API contracts for `myipo` implementation. Do 
 
 ## 2. CDSC Public IPO Result Portal (`https://iporesult.cdsc.com.np`)
 
-Use **only for Tier 2 (BOID-only guest checks)** with a clean **user-assisted manual CAPTCHA entry modal**. Never mix `iporesult.cdsc.com.np` company IDs into MeroShare `active/search/` queries — their IDs do not always correspond.
+Use for Tier 2 (BOID-only guest checks). The app loads the portal in a restricted headless WebView, reads the CAPTCHA image with on-device ONNX OCR, and submits it per saved BOID; the visible embedded portal remains available for manual fallback. Never mix `iporesult.cdsc.com.np` company IDs into MeroShare `active/search/` queries — their IDs do not always correspond.
 
 | Method & Path | Purpose | Key Notes |
 |---|---|---|

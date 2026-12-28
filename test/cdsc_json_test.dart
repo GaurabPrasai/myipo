@@ -13,7 +13,8 @@ void main() {
 
     test('throws WafChallengeException for WAF bodies', () {
       expect(
-        () => decodeCdscJson('<!DOCTYPE html><html><body>go.cdsc</body></html>'),
+        () =>
+            decodeCdscJson('<!DOCTYPE html><html><body>go.cdsc</body></html>'),
         throwsA(isA<WafChallengeException>()),
       );
     });

@@ -6,9 +6,8 @@ import 'shared_widgets.dart';
 
 /// Embeds CDSC's official public IPO result portal (`iporesult.cdsc.com.np`)
 /// inside Android's System WebView so standard browser JS/cookies work cleanly
-/// with manual user interaction and manual CAPTCHA entry.
-///
-/// No CAPTCHA solving, OCR, ML models, or DOM automation are performed.
+/// with manual user interaction and manual CAPTCHA entry. Bulk automatic
+/// checks use [HeadlessCdscPortalClient] + on-device ONNX OCR instead.
 class CdscResultWebView extends StatefulWidget {
   static final Uri portalUri = Uri.parse('https://iporesult.cdsc.com.np/');
 

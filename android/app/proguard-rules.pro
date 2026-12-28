@@ -34,3 +34,8 @@
 
 # webview_flutter Android bridge
 -keep class io.flutter.plugins.webviewflutter.** { *; }
+
+# flutter_onnxruntime / ONNX Runtime Android
+-keep class com.masicai.flutteronnxruntime.** { *; }
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

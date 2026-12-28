@@ -3,8 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/guest_boid.dart';
+import '../services/captcha_ocr_service.dart';
+import '../services/cdsc_bulk_result_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import 'bulk_captcha_check_sheet.dart';
 import 'cdsc_result_webview.dart';
 import 'shared_widgets.dart';
 
@@ -17,6 +20,8 @@ class GuestResultPanel extends StatefulWidget {
   final String? preferredIssueLabel;
   final VoidCallback? onDismissPreferredIssue;
   final Widget Function(BuildContext)? webViewBuilder;
+  final CaptchaOcrEngine? captchaOcrEngine;
+  final CdscPortalClient? cdscPortalClient;
 
   const GuestResultPanel({
     super.key,
@@ -26,6 +31,8 @@ class GuestResultPanel extends StatefulWidget {
     this.preferredIssueLabel,
     this.onDismissPreferredIssue,
     this.webViewBuilder,
+    this.captchaOcrEngine,
+    this.cdscPortalClient,
   });
 
   @override
@@ -166,6 +173,30 @@ class GuestResultPanelState extends State<GuestResultPanel> {
     );
   }
 
+  Future<void> _openAutoCheckSheet() async {
+    HapticFeedback.selectionClick();
+    final entries = _buildEntries();
+    final targets = [
+      for (final entry in entries)
+        BulkBoidTarget(
+          id: entry.guestId ?? entry.label,
+          label: entry.label,
+          boid: entry.boid,
+        ),
+    ];
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => BulkCaptchaCheckSheet(
+        targets: targets,
+        preferredIssueLabel: widget.preferredIssueLabel,
+        ocrEngine: widget.captchaOcrEngine,
+        portalClient: widget.cdscPortalClient,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final entries = _buildEntries();
@@ -209,6 +240,37 @@ class GuestResultPanelState extends State<GuestResultPanel> {
                 backgroundColor: context.appAccentLight,
                 side: BorderSide(
                   color: context.appBorder,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+              ),
+              const SizedBox(width: 8),
+              ActionChip(
+                onPressed: entries.isEmpty ? null : _openAutoCheckSheet,
+                avatar: Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 15,
+                  color: entries.isEmpty
+                      ? context.appInkLight
+                      : context.appAccent,
+                ),
+                label: Text(
+                  'Auto Check',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: entries.isEmpty
+                        ? context.appInkLight
+                        : context.appAccent,
+                  ),
+                ),
+                backgroundColor: context.appAccentLight,
+                side: BorderSide(
+                  color: context.appAccent.withValues(alpha: 0.3),
                 ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),

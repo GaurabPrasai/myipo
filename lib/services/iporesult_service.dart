@@ -121,10 +121,336 @@ Uint8List? decodeCaptchaImage(String? data) {
   }
 }
 
+/// Parses the decoded `GET /result/companyShares/fileUploaded` payload into a
+/// [GuestResultSession].
+GuestResultSession parseGuestResultSession(dynamic decoded) {
+  if (decoded is! Map) {
+    throw const IpoApiException(
+      'CDSC result portal returned an unexpected response. Please retry.',
+    );
+  }
+  final root = Map<String, dynamic>.from(decoded);
+  final sources = <Map<String, dynamic>>[root];
+  if (root['body'] is Map) {
+    sources.add(Map<String, dynamic>.from(root['body'] as Map));
+  }
+  if (root['data'] is Map) {
+    sources.add(Map<String, dynamic>.from(root['data'] as Map));
+  }
+  final maps = _responseMaps(decoded);
+
+  List<dynamic>? rawList;
+  for (final source in sources) {
+    final candidate = source['companyShareList'] ?? source['companyShares'];
+    if (candidate is List) {
+      rawList = candidate;
+      break;
+    }
+  }
+  if (rawList == null) {
+    final message = _pickString(
+      sources,
+      const {'message', 'messagedesc', 'error'},
+    );
+    throw IpoApiException(
+      message ??
+          'CDSC result portal returned an unexpected response. Please retry.',
+    );
+  }
+
+  final issues = <GuestIssue>[];
+  for (final item in rawList) {
+    if (item is! Map) continue;
+    final map = Map<String, dynamic>.from(item);
+    final list = <Map<String, dynamic>>[map];
+    final id =
+        _pickString(list, const {'id', 'companyshareid', 'companyid'}) ?? '';
+    if (id.isEmpty) continue;
+    issues.add(
+      GuestIssue(
+        id: id,
+        name:
+            _pickString(list, const {'name', 'companyname', 'company'}) ?? '',
+        scrip: _pickString(list, const {'scrip', 'symbol', 'ticker'}) ?? '',
+        resultAvailable:
+            _pickBool(
+              list,
+              const {'isfileuploaded', 'resultavailable', 'uploaded'},
+            ) ??
+            false,
+      ),
+    );
+  }
+
+  return GuestResultSession(
+    issues: issues,
+    captchaIdentifier:
+        _pickString(
+          maps,
+          const {'captchaidentifier', 'captchaid', 'identifier'},
+        ) ??
+        '',
+    captchaData: _pickCaptchaData(maps),
+  );
+}
+
+/// Parses the decoded `POST /result/captcha/reload` payload.
+GuestCaptcha parseGuestCaptcha(dynamic decoded, {String fallbackIdentifier = ''}) {
+  if (decoded is! Map) {
+    throw const IpoApiException(
+      'CDSC result portal returned an unexpected response. Please retry.',
+    );
+  }
+  final maps = _responseMaps(decoded);
+  final freshIdentifier =
+      _pickString(maps, const {
+        'captchaidentifier',
+        'captchaid',
+        'identifier',
+      }) ??
+      fallbackIdentifier;
+  return GuestCaptcha(
+    captchaIdentifier: freshIdentifier,
+    captchaData: _pickCaptchaData(maps),
+  );
+}
+
+/// Parses the decoded `POST /result/result/check` payload.
+GuestResult parseGuestResult(dynamic decoded) {
+  if (decoded is! Map) {
+    throw const IpoApiException(
+      'CDSC result portal returned an unexpected response. Please retry.',
+    );
+  }
+  final maps = _responseMaps(decoded);
+  final message = _pickString(maps, const {
+    'message',
+    'msg',
+    'errormessage',
+  });
+  final messageDesc = _pickString(maps, const {
+    'messagedesc',
+    'description',
+    'remarks',
+  });
+  final combinedMessage = (message ?? messageDesc)?.trim() ?? '';
+
+  var kitta = _pickInt(maps, const {
+    'allottedkitta',
+    'allotedkitta',
+    'allottedkittaqty',
+    'allotedkittaqty',
+    'receivedkitta',
+    'allottedquantity',
+  });
+  // A quantity in free text only counts when the text itself says allotted, so
+  // "Not allotted. Applied kitta: 10" is not read as 10 allotted kitta.
+  if (kitta == null && _classifyAllotmentText(combinedMessage) == true) {
+    final match = RegExp(
+      r'(?:allot(?:t)?ed\s+quantity|kitta)\s*[:\-]?\s*(\d+)',
+      caseSensitive: false,
+    ).firstMatch(combinedMessage);
+    if (match != null) kitta = int.tryParse(match.group(1)!);
+  }
+  final explicit = _pickBool(maps, const {
+    'allotted',
+    'isallotted',
+    'alloted',
+    'isalloted',
+  });
+  final status = _pickString(maps, const {
+    'allottedstatus',
+    'allotmentstatus',
+    'statusname',
+    'status',
+    'resultstatus',
+    'result',
+  });
+
+  bool? isAllotted;
+  if (kitta != null) {
+    isAllotted = kitta > 0;
+  } else if (explicit != null) {
+    isAllotted = explicit;
+  } else if (status != null) {
+    isAllotted = _classifyAllotmentText(status);
+  }
+  if (isAllotted == null && combinedMessage.isNotEmpty) {
+    isAllotted = _classifyAllotmentText(combinedMessage);
+  }
+
+  return GuestResult(
+    isAllotted: isAllotted,
+    allottedKitta: kitta,
+    message: message ?? messageDesc,
+    rawMessage: messageDesc,
+  );
+}
+
+/// Classifies an allotment status/message into allotted (true), not allotted
+/// (false), or unknown (`null`).
+///
+/// Only wording that clearly states this BOID's own result counts. Anything
+/// pending, future, negated in an unfamiliar way or error-like stays unknown,
+/// because a wrong answer here is worse than no answer.
+bool? _classifyAllotmentText(String text) {
+  final words = text
+      .toLowerCase()
+      .replaceAll(RegExp(r"['\u2019]"), '')
+      .replaceAll(RegExp(r'[^a-z]+'), ' ')
+      .trim();
+  if (words.isEmpty) return null;
+
+  final unclear = RegExp(
+    r'\b(yet|soon|will|would|shall|to be|if|whether|pending|awaiting|'
+    r'processing|progress|invalid|error|failed|unavailable|'
+    r'not (?:available|published|declared|completed?|found))\b',
+  );
+  if (unclear.hasMatch(words)) return null;
+
+  final notAllotted = RegExp(
+    r'\b(?:not ?|un ?)allott?ed\b|\bno (?:shares? )?allott?(?:ed|ment)\b',
+  );
+  if (notAllotted.hasMatch(words)) return false;
+
+  // Any other negation ("have not been allotted") is not a known CDSC result.
+  if (RegExp(r'\b(?:not|no|never|none|cannot|\w+nt been)\b').hasMatch(words)) {
+    return null;
+  }
+  return RegExp(r'\ballott?ed\b').hasMatch(words) ? true : null;
+}
+
+List<Map<String, dynamic>> _responseMaps(dynamic decoded) {
+  final maps = <Map<String, dynamic>>[];
+  void add(dynamic node, int depth) {
+    if (node is! Map || depth > 3) return;
+    final map = Map<String, dynamic>.from(node);
+    maps.add(map);
+    for (final key in const [
+      'body',
+      'data',
+      'captchaData',
+      'captcha',
+      'resultView',
+      'companyShare',
+      'result',
+      'detail',
+    ]) {
+      final child = map[key];
+      if (child is Map) add(child, depth + 1);
+    }
+  }
+
+  add(decoded, 0);
+  return maps;
+}
+
+String _normalizeKey(String key) =>
+    key.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+String? _pickString(List<Map<String, dynamic>> maps, Set<String> keys) {
+  for (final map in maps) {
+    for (final entry in map.entries) {
+      if (!keys.contains(_normalizeKey(entry.key.toString()))) continue;
+      final value = entry.value;
+      if (value is String) {
+        final trimmed = value.trim();
+        if (trimmed.isNotEmpty && trimmed.toLowerCase() != 'null') {
+          return trimmed;
+        }
+      } else if (value is num || value is bool) {
+        return value.toString();
+      }
+    }
+  }
+  return null;
+}
+
+int? _pickInt(List<Map<String, dynamic>> maps, Set<String> keys) {
+  for (final map in maps) {
+    for (final entry in map.entries) {
+      if (!keys.contains(_normalizeKey(entry.key.toString()))) continue;
+      final value = entry.value;
+      if (value is int) return value;
+      if (value is num) return value.toInt();
+      if (value is String) {
+        final parsed = num.tryParse(value.trim());
+        if (parsed != null) return parsed.toInt();
+      }
+    }
+  }
+  return null;
+}
+
+bool? _pickBool(List<Map<String, dynamic>> maps, Set<String> keys) {
+  for (final map in maps) {
+    for (final entry in map.entries) {
+      if (!keys.contains(_normalizeKey(entry.key.toString()))) continue;
+      final value = entry.value;
+      if (value is bool) return value;
+      if (value is num) return value != 0;
+      if (value is String) {
+        final lower = value.trim().toLowerCase();
+        if (const {'true', '1', 'yes', 'y', 'allotted', 'alloted'}
+            .contains(lower)) {
+          return true;
+        }
+        if (const {'false', '0', 'no', 'n', 'not_allotted', 'not allotted'}
+            .contains(lower)) {
+          return false;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+String? _pickCaptchaData(List<Map<String, dynamic>> maps) {
+  const keys = {
+    'captchadata',
+    'captcha',
+    'image',
+    'captchaimage',
+    'captchabase64',
+  };
+  const nestedKeys = {
+    'data',
+    'image',
+    'captcha',
+    'captchadata',
+    'base64',
+    'src',
+  };
+  for (final map in maps) {
+    for (final entry in map.entries) {
+      if (!keys.contains(_normalizeKey(entry.key.toString()))) continue;
+      final value = entry.value;
+      if (value is String && value.trim().isNotEmpty) {
+        return value.trim();
+      }
+      if (value is Map) {
+        for (final nested in value.entries) {
+          if (!nestedKeys.contains(
+            _normalizeKey(nested.key.toString()),
+          )) {
+            continue;
+          }
+          final inner = nested.value;
+          if (inner is String && inner.trim().isNotEmpty) {
+            return inner.trim();
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
 /// Clean-room client for CDSC's public `iporesult.cdsc.com.np` portal.
 ///
-/// This is Tier 2 only: BOID-only guest checks with **manual** CAPTCHA entry.
-/// No CAPTCHA solving, OCR/ML, or MeroShare credentials are involved.
+/// This is Tier 2 only: BOID-only guest checks and shared CDSC response
+/// parsers. Bulk auto CAPTCHA checking uses `HeadlessCdscPortalClient` + ONNX
+/// OCR; no MeroShare credentials are involved here.
 class IpoResultService {
   static const String baseUrl = 'https://iporesult.cdsc.com.np';
 
@@ -161,73 +487,7 @@ class IpoResultService {
       ),
     );
     final decoded = decodeCdscJson(_readBody(response));
-    if (decoded is! Map) {
-      throw const IpoApiException(
-        'CDSC result portal returned an unexpected response. Please retry.',
-      );
-    }
-    final root = Map<String, dynamic>.from(decoded);
-    final sources = <Map<String, dynamic>>[root];
-    if (root['body'] is Map) {
-      sources.add(Map<String, dynamic>.from(root['body'] as Map));
-    }
-    if (root['data'] is Map) {
-      sources.add(Map<String, dynamic>.from(root['data'] as Map));
-    }
-
-    List<dynamic>? rawList;
-    for (final source in sources) {
-      final candidate = source['companyShareList'] ?? source['companyShares'];
-      if (candidate is List) {
-        rawList = candidate;
-        break;
-      }
-    }
-    if (rawList == null) {
-      final message = _pickString(
-        sources,
-        const {'message', 'messagedesc', 'error'},
-      );
-      throw IpoApiException(
-        message ??
-            'CDSC result portal returned an unexpected response. Please retry.',
-      );
-    }
-
-    final issues = <GuestIssue>[];
-    for (final item in rawList) {
-      if (item is! Map) continue;
-      final map = Map<String, dynamic>.from(item);
-      final list = <Map<String, dynamic>>[map];
-      final id =
-          _pickString(list, const {'id', 'companyshareid', 'companyid'}) ?? '';
-      if (id.isEmpty) continue;
-      issues.add(
-        GuestIssue(
-          id: id,
-          name:
-              _pickString(list, const {'name', 'companyname', 'company'}) ?? '',
-          scrip: _pickString(list, const {'scrip', 'symbol', 'ticker'}) ?? '',
-          resultAvailable:
-              _pickBool(
-                list,
-                const {'isfileuploaded', 'resultavailable', 'uploaded'},
-              ) ??
-              false,
-        ),
-      );
-    }
-
-    return GuestResultSession(
-      issues: issues,
-      captchaIdentifier:
-          _pickString(
-            sources,
-            const {'captchaidentifier', 'captchaid', 'identifier'},
-          ) ??
-          '',
-      captchaData: _pickCaptchaData(sources),
-    );
+    return parseGuestResultSession(decoded);
   }
 
   /// Refreshes the CAPTCHA image via `POST /result/captcha/reload`.
@@ -245,23 +505,7 @@ class IpoResultService {
       ),
     );
     final decoded = decodeCdscJson(_readBody(response));
-    if (decoded is! Map) {
-      throw const IpoApiException(
-        'CDSC result portal returned an unexpected response. Please retry.',
-      );
-    }
-    final maps = _responseMaps(decoded);
-    final freshIdentifier =
-        _pickString(maps, const {
-          'captchaidentifier',
-          'captchaid',
-          'identifier',
-        }) ??
-        identifier;
-    return GuestCaptcha(
-      captchaIdentifier: freshIdentifier,
-      captchaData: _pickCaptchaData(maps),
-    );
+    return parseGuestCaptcha(decoded, fallbackIdentifier: identifier);
   }
 
   /// Checks allotment for one BOID via `POST /result/result/check`.
@@ -287,72 +531,7 @@ class IpoResultService {
       ),
     );
     final decoded = decodeCdscJson(_readBody(response));
-    if (decoded is! Map) {
-      throw const IpoApiException(
-        'CDSC result portal returned an unexpected response. Please retry.',
-      );
-    }
-    final maps = _responseMaps(decoded);
-
-    final kitta = _pickInt(maps, const {
-      'allottedkitta',
-      'allotedkitta',
-      'allottedkittaqty',
-      'allotedkittaqty',
-      'receivedkitta',
-      'allottedquantity',
-    });
-    final explicit = _pickBool(maps, const {
-      'allotted',
-      'isallotted',
-      'alloted',
-      'isalloted',
-    });
-    final status = _pickString(maps, const {
-      'allottedstatus',
-      'allotmentstatus',
-      'statusname',
-      'status',
-      'resultstatus',
-      'result',
-    });
-
-    bool? isAllotted;
-    if (kitta != null) {
-      isAllotted = kitta > 0;
-    } else if (explicit != null) {
-      isAllotted = explicit;
-    } else if (status != null) {
-      final normalized = status.toLowerCase().replaceAll(
-        RegExp(r'[^a-z]'),
-        '',
-      );
-      if (normalized.contains('notallot') ||
-          normalized.contains('unallot') ||
-          normalized.contains('noallot')) {
-        isAllotted = false;
-      } else if (normalized.contains('allot')) {
-        isAllotted = true;
-      }
-    }
-
-    final message = _pickString(maps, const {
-      'message',
-      'msg',
-      'errormessage',
-    });
-    final messageDesc = _pickString(maps, const {
-      'messagedesc',
-      'description',
-      'remarks',
-    });
-
-    return GuestResult(
-      isAllotted: isAllotted,
-      allottedKitta: kitta,
-      message: message ?? messageDesc,
-      rawMessage: messageDesc,
-    );
+    return parseGuestResult(decoded);
   }
 
   // ── Networking helpers ────────────────────────────────────────────────────
@@ -415,125 +594,4 @@ class IpoResultService {
     return 'CDSC result portal request failed ($statusCode). Please retry.';
   }
 
-  // ── Parsing helpers ───────────────────────────────────────────────────────
-
-  List<Map<String, dynamic>> _responseMaps(dynamic decoded) {
-    final maps = <Map<String, dynamic>>[];
-    void add(dynamic node, int depth) {
-      if (node is! Map || depth > 3) return;
-      final map = Map<String, dynamic>.from(node);
-      maps.add(map);
-      for (final key in const [
-        'body',
-        'data',
-        'resultView',
-        'companyShare',
-        'result',
-        'detail',
-      ]) {
-        final child = map[key];
-        if (child is Map) add(child, depth + 1);
-      }
-    }
-
-    add(decoded, 0);
-    return maps;
-  }
-
-  String _normalizeKey(String key) =>
-      key.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-
-  String? _pickString(
-    List<Map<String, dynamic>> maps,
-    Set<String> keys,
-  ) {
-    for (final map in maps) {
-      for (final entry in map.entries) {
-        if (!keys.contains(_normalizeKey(entry.key.toString()))) continue;
-        final value = entry.value;
-        if (value is String) {
-          final trimmed = value.trim();
-          if (trimmed.isNotEmpty && trimmed.toLowerCase() != 'null') {
-            return trimmed;
-          }
-        } else if (value is num || value is bool) {
-          return value.toString();
-        }
-      }
-    }
-    return null;
-  }
-
-  int? _pickInt(List<Map<String, dynamic>> maps, Set<String> keys) {
-    for (final map in maps) {
-      for (final entry in map.entries) {
-        if (!keys.contains(_normalizeKey(entry.key.toString()))) continue;
-        final value = entry.value;
-        if (value is int) return value;
-        if (value is num) return value.toInt();
-        if (value is String) {
-          final parsed = num.tryParse(value.trim());
-          if (parsed != null) return parsed.toInt();
-        }
-      }
-    }
-    return null;
-  }
-
-  bool? _pickBool(List<Map<String, dynamic>> maps, Set<String> keys) {
-    for (final map in maps) {
-      for (final entry in map.entries) {
-        if (!keys.contains(_normalizeKey(entry.key.toString()))) continue;
-        final value = entry.value;
-        if (value is bool) return value;
-        if (value is num) return value != 0;
-        if (value is String) {
-          final lower = value.trim().toLowerCase();
-          if (const {'true', '1', 'yes', 'y', 'allotted', 'alloted'}
-              .contains(lower)) {
-            return true;
-          }
-          if (const {'false', '0', 'no', 'n', 'not_allotted', 'not allotted'}
-              .contains(lower)) {
-            return false;
-          }
-        }
-      }
-    }
-    return null;
-  }
-
-  String? _pickCaptchaData(List<Map<String, dynamic>> maps) {
-    const keys = {
-      'captchadata',
-      'captcha',
-      'image',
-      'captchaimage',
-      'captchabase64',
-    };
-    const nestedKeys = {'data', 'image', 'captchadata', 'base64', 'src'};
-    for (final map in maps) {
-      for (final entry in map.entries) {
-        if (!keys.contains(_normalizeKey(entry.key.toString()))) continue;
-        final value = entry.value;
-        if (value is String && value.trim().isNotEmpty) {
-          return value.trim();
-        }
-        if (value is Map) {
-          for (final nested in value.entries) {
-            if (!nestedKeys.contains(
-              _normalizeKey(nested.key.toString()),
-            )) {
-              continue;
-            }
-            final inner = nested.value;
-            if (inner is String && inner.trim().isNotEmpty) {
-              return inner.trim();
-            }
-          }
-        }
-      }
-    }
-    return null;
-  }
 }
