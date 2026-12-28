@@ -7,10 +7,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:myipo/models/account.dart';
+import 'package:myipo/models/guest_boid.dart';
 import 'package:myipo/screens/bulk_result_screen.dart';
+import 'package:myipo/services/captcha_ocr_service.dart';
+import 'package:myipo/services/cdsc_bulk_result_service.dart';
 import 'package:myipo/services/ipo_api_service.dart';
+import 'package:myipo/services/iporesult_service.dart';
 import 'package:myipo/services/storage_service.dart';
 import 'package:myipo/theme/app_theme.dart';
+import 'package:myipo/widgets/cdsc_result_webview.dart';
+import 'package:myipo/widgets/manual_result_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response _json(Object body, {Map<String, String> headers = const {}}) =>
@@ -34,6 +40,56 @@ Account _acct(String id, String username) => Account(
   isActive: true,
   isVerified: true,
 );
+
+class _FakeGuestPortal implements CdscPortalClient {
+  int openCalls = 0;
+  int fetchCalls = 0;
+  final bool failLoad;
+
+  _FakeGuestPortal({this.failLoad = false});
+
+  @override
+  Future<void> open() async {
+    openCalls++;
+  }
+
+  @override
+  Future<GuestResultSession> fetchGuestIssues() async {
+    fetchCalls++;
+    if (failLoad) {
+      throw const IpoApiException('Could not load CDSC portal.');
+    }
+    return const GuestResultSession(
+      issues: [GuestIssue(id: '42', name: 'Test Hydro', scrip: 'TEST')],
+      captchaIdentifier: 'cap-1',
+      captchaData: 'QUJD',
+    );
+  }
+
+  @override
+  Future<GuestCaptcha> reloadCaptcha({String? captchaIdentifier}) async =>
+      const GuestCaptcha(captchaIdentifier: 'cap-2', captchaData: 'QUJD');
+
+  @override
+  Future<GuestResult> checkGuestResult({
+    required String companyShareId,
+    required String boid,
+    required String userCaptcha,
+    required String captchaIdentifier,
+  }) async => const GuestResult(isAllotted: true, allottedKitta: 10);
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _FakeGuestOcr implements CaptchaOcrEngine {
+  @override
+  Future<CaptchaOcrResult> recognize(Uint8List imageBytes) async =>
+      const CaptchaOcrResult(text: '12345', confidence: 0.95);
+
+  @override
+  Future<void> dispose() async {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -207,7 +263,7 @@ void main() {
   );
 
   testWidgets(
-    'BOID Guest tab renders saved BOIDs bar masked, adds BOID, copies, and embeds portal slot',
+    'BOID Guest tab defaults to inline auto check, hides web page, and adds masked BOID',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       FlutterSecureStorage.setMockInitialValues({});
@@ -215,6 +271,68 @@ void main() {
       final storage = await StorageService.createForTesting(
         prefs: prefs,
         secure: const FlutterSecureStorage(),
+      );
+      final portal = _FakeGuestPortal();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: BulkResultScreen(
+            storage: storage,
+            guestWebViewBuilder: (_) => const Center(
+              child: Text('MOCK_CDSC_PORTAL'),
+            ),
+            cdscPortalClient: portal,
+            captchaOcrEngine: _FakeGuestOcr(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Check another BOID'));
+      await tester.pumpAndSettle();
+
+      // Embedded web page is not in the tree by default, and empty targets do
+      // not call the portal.
+      expect(find.text('MOCK_CDSC_PORTAL'), findsNothing);
+      expect(find.byType(CdscResultWebView), findsNothing);
+      expect(portal.openCalls, 0);
+      expect(find.text('Add BOID'), findsOneWidget);
+
+      // Open Add BOID sheet and save a synthetic test BOID.
+      await tester.tap(find.text('Add BOID'));
+      await tester.pumpAndSettle();
+
+      const testBoid = '1301120000000001';
+      await tester.enterText(find.byType(TextField).at(0), 'Test BOID');
+      await tester.enterText(find.byType(TextField).at(1), testBoid);
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Save BOID'));
+      await tester.pumpAndSettle();
+
+      // Auto-check panel loads issues and displays masked BOID only.
+      expect(portal.fetchCalls, 1);
+      expect(find.text('Test BOID'), findsOneWidget);
+      expect(find.text('1301••••0001'), findsOneWidget);
+      expect(find.text(testBoid), findsNothing);
+      expect(find.text('MOCK_CDSC_PORTAL'), findsNothing);
+      expect(find.text('Check manually'), findsNothing);
+      expect(find.text('Add BOID'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'BOID Guest tab opens ManualResultPage on load failure with masked copy chips',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = await StorageService.createForTesting(
+        prefs: prefs,
+        secure: const FlutterSecureStorage(),
+      );
+      const testBoid = '1301120000000001';
+      await storage.saveGuestBoid(
+        const GuestBoid(id: 'g1', label: 'Test BOID', boid: testBoid),
       );
 
       String? copiedText;
@@ -235,6 +353,8 @@ void main() {
         );
       });
 
+      final portal = _FakeGuestPortal(failLoad: true);
+
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light,
@@ -243,6 +363,8 @@ void main() {
             guestWebViewBuilder: (_) => const Center(
               child: Text('MOCK_CDSC_PORTAL'),
             ),
+            cdscPortalClient: portal,
+            captchaOcrEngine: _FakeGuestOcr(),
           ),
         ),
       );
@@ -251,20 +373,15 @@ void main() {
       await tester.tap(find.text('Check another BOID'));
       await tester.pumpAndSettle();
 
+      // Web page is still hidden until the user taps Check manually.
+      expect(find.text('MOCK_CDSC_PORTAL'), findsNothing);
+      expect(find.text('Check manually'), findsOneWidget);
+
+      await tester.tap(find.text('Check manually'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ManualResultPage), findsOneWidget);
       expect(find.text('MOCK_CDSC_PORTAL'), findsOneWidget);
-      expect(find.text('Save BOID'), findsOneWidget);
-
-      // Open Save BOID sheet and add a synthetic test BOID.
-      await tester.tap(find.text('Save BOID'));
-      await tester.pumpAndSettle();
-
-      const testBoid = '1301120000000001';
-      await tester.enterText(find.byType(TextField).at(0), 'Test BOID');
-      await tester.enterText(find.byType(TextField).at(1), testBoid);
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Save BOID'));
-      await tester.pumpAndSettle();
-
-      // Chip displays masked BOID only — never the full 16 digits.
       expect(find.text('Test BOID'), findsOneWidget);
       expect(find.text('1301••••0001'), findsOneWidget);
       expect(find.text(testBoid), findsNothing);
@@ -273,6 +390,130 @@ void main() {
       await tester.tap(find.text('Test BOID'));
       await tester.pumpAndSettle();
       expect(copiedText, testBoid);
+    },
+  );
+
+  testWidgets(
+    'BOID Guest tab renders without overflow at 320dp width and 1.3x text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = await StorageService.createForTesting(
+        prefs: prefs,
+        secure: const FlutterSecureStorage(),
+      );
+      await storage.saveGuestBoid(
+        const GuestBoid(
+          id: 'g1',
+          label: 'Family Guest BOID',
+          boid: '1301120000000001',
+        ),
+      );
+
+      final tabRequest = ValueNotifier<ResultTabRequest?>(
+        const ResultTabRequest(
+          tabIndex: 1,
+          companyName: 'Example Hydropower Company Ltd',
+        ),
+      );
+      addTearDown(tabRequest.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(1.3),
+            ),
+            child: child!,
+          ),
+          home: BulkResultScreen(
+            storage: storage,
+            tabRequest: tabRequest,
+            guestWebViewBuilder: (_) => const Center(
+              child: Text('MOCK_CDSC_PORTAL'),
+            ),
+            cdscPortalClient: _FakeGuestPortal(failLoad: true),
+            captchaOcrEngine: _FakeGuestOcr(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Add BOID'), findsOneWidget);
+      expect(find.text('Check manually'), findsOneWidget);
+      expect(find.text('MOCK_CDSC_PORTAL'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'BOID Guest tab removes only guest BOIDs and keeps account BOIDs non-removable',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = await StorageService.createForTesting(
+        prefs: prefs,
+        secure: const FlutterSecureStorage(),
+      );
+      await storage.saveAccount(_acct('1', 'user1'));
+      await storage.saveGuestBoid(
+        const GuestBoid(
+          id: 'g1',
+          label: 'Guest BOID',
+          boid: '1301120000000099',
+        ),
+      );
+
+      final tabRequest = ValueNotifier<ResultTabRequest?>(
+        const ResultTabRequest(tabIndex: 1),
+      );
+      addTearDown(tabRequest.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: BulkResultScreen(
+            storage: storage,
+            tabRequest: tabRequest,
+            apiService: IpoApiService(
+              wafRetryDelay: Duration.zero,
+              client: MockClient((request) async {
+                if (request.url.path.endsWith('/meroShare/auth/')) {
+                  return _json(
+                    <String, Object>{},
+                    headers: {'authorization': 'tok-user1'},
+                  );
+                }
+                return _json({'object': <Object>[]});
+              }),
+            ),
+            tier1Delay: Duration.zero,
+            cdscPortalClient: _FakeGuestPortal(),
+            captchaOcrEngine: _FakeGuestOcr(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('User 1'), findsOneWidget);
+      expect(find.text('Guest BOID'), findsOneWidget);
+      expect(find.byTooltip('Remove User 1'), findsNothing);
+      expect(find.byTooltip('Remove Guest BOID'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Remove Guest BOID'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('User 1'), findsOneWidget);
+      expect(find.text('Guest BOID'), findsNothing);
+      expect(storage.getGuestBoids(), isEmpty);
+      expect(storage.getAccounts().length, 1);
     },
   );
 }

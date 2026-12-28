@@ -6,7 +6,7 @@ Welcome, agent. Read this file first before modifying anything in this repositor
 `myipo` is a **clean-room, local-first Flutter app** for Nepal IPO/FPO/Right Share/Mutual Fund/Debenture/Auction investors. It aims to provide:
 - **Secure multi-account MeroShare vault** (hardware-backed encryption, root biometric lock, zero credential uploads by default).
 - **One-tap sequential bulk IPO application** with per-account status, pre-flight validation, pause/resume journal, and retries.
-- **Two-tier allotment & result checking** (authenticated MeroShare report API first; headless CDSC WebView + on-device ONNX OCR CAPTCHA auto-fill for bulk BOID-only guest checks, with manual fallback).
+- **Two-tier allotment & result checking** (authenticated MeroShare report API first; inline automatic bulk BOID checking via headless CDSC WebView + on-device ONNX OCR as the default "Check a BOID" view, opening the manual CDSC portal only when automatic checking fails).
 - **Portfolio & trade tracking** (allotted trades P&L, MeroShare portfolio sync, WACC/CGT calculators, EDIS reminders).
 - **Cloudflare Worker + FCM push alerts** for open/upcoming issues, closing reminders, result publications, and NEPSE calendar events.
 
@@ -24,7 +24,7 @@ See [`.agents/rules/security-and-clean-room.md`](.agents/rules/security-and-clea
 - `lib/models/` — `account.dart`, `ipo.dart`, `portfolio.dart` (`AllotedTrade`).
 - `lib/screens/` — `dashboard_screen.dart`, `bulk_apply_screen.dart`, `bulk_result_screen.dart`, `accounts_screen.dart`, `portfolio_screen.dart`, `settings_screen.dart`.
 - `lib/services/` — `ipo_api_service.dart`, `storage_service.dart`, `headless_scraper.dart`, `notification_service.dart`.
-- `lib/widgets/` — `account_form_sheet.dart`, `shared_widgets.dart`.
+- `lib/widgets/` — `account_form_sheet.dart`, `auto_result_check_panel.dart`, `guest_result_panel.dart`, `manual_result_page.dart`, `shared_widgets.dart`.
 - `lib/theme/app_theme.dart` — Light/dark design tokens & `BuildContext` theme extensions.
 - `lib/capitals.dart` — Offline DP/Capital lookup fallback.
 - `android/app/src/main/AndroidManifest.xml` — Permissions & activity config (needs `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `allowBackup="false"`, `network_security_config.xml`).

@@ -7,12 +7,13 @@ import '../services/captcha_ocr_service.dart';
 import '../services/cdsc_bulk_result_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
-import 'bulk_captcha_check_sheet.dart';
-import 'cdsc_result_webview.dart';
+import 'auto_result_check_panel.dart';
+import 'manual_result_page.dart';
 import 'shared_widgets.dart';
 
-/// Tier 2 BOID Guest panel: encrypted local Saved BOIDs quick-copy strip
-/// above CDSC's official embedded `iporesult.cdsc.com.np` portal.
+/// Tier 2 BOID Guest panel: defaults to inline automatic bulk checking and opens
+/// [ManualResultPage] only when automatic checking fails and the user chooses
+/// manual fallback.
 class GuestResultPanel extends StatefulWidget {
   final StorageService storage;
   final bool hasVerifiedAccounts;
@@ -39,28 +40,21 @@ class GuestResultPanel extends StatefulWidget {
   State<GuestResultPanel> createState() => GuestResultPanelState();
 }
 
-class _BoidChipEntry {
+class _BoidEntry {
   final String? guestId; // Non-null only for deletable GuestBoid entries.
   final String label;
   final String boid;
 
-  const _BoidChipEntry({
+  const _BoidEntry({
     this.guestId,
     required this.label,
     required this.boid,
   });
-
-  String get maskedBoid {
-    if (boid.length >= 8) {
-      return '${boid.substring(0, 4)}••••${boid.substring(boid.length - 4)}';
-    }
-    return '••••';
-  }
 }
 
 class GuestResultPanelState extends State<GuestResultPanel> {
-  final GlobalKey<CdscResultWebViewState> _webViewKey =
-      GlobalKey<CdscResultWebViewState>();
+  final GlobalKey<AutoResultCheckPanelState> _autoPanelKey =
+      GlobalKey<AutoResultCheckPanelState>();
   late int _lastAccountsRevision;
   late int _lastGuestBoidsRevision;
   late int _lastResetEpoch;
@@ -96,7 +90,7 @@ class GuestResultPanelState extends State<GuestResultPanel> {
   }
 
   Future<void> refresh() async {
-    await _webViewKey.currentState?.reload();
+    await _autoPanelKey.currentState?.refresh();
   }
 
   String? _extract16DigitBoid(String raw) {
@@ -104,8 +98,8 @@ class GuestResultPanelState extends State<GuestResultPanel> {
     return digits.length == 16 ? digits : null;
   }
 
-  List<_BoidChipEntry> _buildEntries() {
-    final entries = <_BoidChipEntry>[];
+  List<_BoidEntry> _buildEntries() {
+    final entries = <_BoidEntry>[];
     final seen = <String>{};
 
     for (final account in widget.storage.getAccounts()) {
@@ -114,7 +108,7 @@ class GuestResultPanelState extends State<GuestResultPanel> {
           _extract16DigitBoid(account.boid);
       if (boid == null || !seen.add(boid)) continue;
       entries.add(
-        _BoidChipEntry(
+        _BoidEntry(
           label: account.name.trim().isNotEmpty ? account.name.trim() : 'Account',
           boid: boid,
         ),
@@ -125,7 +119,7 @@ class GuestResultPanelState extends State<GuestResultPanel> {
       final boid = _extract16DigitBoid(guest.boid);
       if (boid == null || !seen.add(boid)) continue;
       entries.add(
-        _BoidChipEntry(
+        _BoidEntry(
           guestId: guest.id,
           label: guest.label.trim().isNotEmpty ? guest.label.trim() : 'Saved BOID',
           boid: boid,
@@ -134,21 +128,6 @@ class GuestResultPanelState extends State<GuestResultPanel> {
     }
 
     return entries;
-  }
-
-  Future<void> _copyBoid(_BoidChipEntry entry) async {
-    await Clipboard.setData(ClipboardData(text: entry.boid));
-    HapticFeedback.selectionClick();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            'Copied BOID for ${entry.label} — paste it into the BOID box below.',
-          ),
-        ),
-      );
   }
 
   Future<void> _deleteGuestBoid(String id) async {
@@ -173,26 +152,23 @@ class GuestResultPanelState extends State<GuestResultPanel> {
     );
   }
 
-  Future<void> _openAutoCheckSheet() async {
+  Future<void> _openManualCheck() async {
     HapticFeedback.selectionClick();
     final entries = _buildEntries();
     final targets = [
       for (final entry in entries)
         BulkBoidTarget(
-          id: entry.guestId ?? entry.label,
+          id: entry.guestId ?? '',
           label: entry.label,
           boid: entry.boid,
         ),
     ];
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => BulkCaptchaCheckSheet(
-        targets: targets,
-        preferredIssueLabel: widget.preferredIssueLabel,
-        ocrEngine: widget.captchaOcrEngine,
-        portalClient: widget.cdscPortalClient,
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => ManualResultPage(
+          targets: targets,
+          webViewBuilder: widget.webViewBuilder,
+        ),
       ),
     );
   }
@@ -200,282 +176,229 @@ class GuestResultPanelState extends State<GuestResultPanel> {
   @override
   Widget build(BuildContext context) {
     final entries = _buildEntries();
+    final guestIdByBoid = <String, String>{
+      for (final entry in entries)
+        if (entry.guestId != null) entry.boid: entry.guestId!,
+    };
+    final targets = [
+      for (final entry in entries)
+        BulkBoidTarget(
+          id: entry.guestId ?? '',
+          label: entry.label,
+          boid: entry.boid,
+        ),
+    ];
     final issueLabel = widget.preferredIssueLabel?.trim();
+    final isCompact =
+        MediaQuery.sizeOf(context).width < 360 ||
+        MediaQuery.textScalerOf(context).scale(1.0) > 1.15;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // ── Saved BOIDs quick-copy strip ───────────────────────────────────
-        SizedBox(
-          height: 44,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            children: [
-              for (final entry in entries) ...[
-                _SavedBoidChip(
-                  entry: entry,
-                  onTap: () => _copyBoid(entry),
-                  onDelete: entry.guestId != null
-                      ? () => _deleteGuestBoid(entry.guestId!)
-                      : null,
+        if (entries.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${entries.length} saved '
+                    '${entries.length == 1 ? 'BOID' : 'BOIDs'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: context.appInkMuted,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 8),
+                TextButton.icon(
+                  onPressed: _openAddBoidSheet,
+                  style: TextButton.styleFrom(
+                    foregroundColor: context.appAccent,
+                    backgroundColor: context.appSurfaceAlt,
+                    minimumSize: const Size(44, 44),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('Add BOID'),
+                ),
               ],
-              ActionChip(
-                onPressed: _openAddBoidSheet,
-                avatar: Icon(
-                  Icons.add_rounded,
-                  size: 16,
-                  color: context.appAccent,
-                ),
-                label: Text(
-                  'Save BOID',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: context.appAccent,
-                  ),
-                ),
-                backgroundColor: context.appAccentLight,
-                side: BorderSide(
-                  color: context.appBorder,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-              ),
-              const SizedBox(width: 8),
-              ActionChip(
-                onPressed: entries.isEmpty ? null : _openAutoCheckSheet,
-                avatar: Icon(
-                  Icons.auto_awesome_rounded,
-                  size: 15,
-                  color: entries.isEmpty
-                      ? context.appInkLight
-                      : context.appAccent,
-                ),
-                label: Text(
-                  'Auto Check',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: entries.isEmpty
-                        ? context.appInkLight
-                        : context.appAccent,
-                  ),
-                ),
-                backgroundColor: context.appAccentLight,
-                side: BorderSide(
-                  color: context.appAccent.withValues(alpha: 0.3),
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-              ),
-            ],
+            ),
           ),
-        ),
         // ── Optional preferred issue hint from Dashboard ───────────────────
         if (issueLabel != null && issueLabel.isNotEmpty) ...[
-          const SizedBox(height: 8),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: EdgeInsets.fromLTRB(
+                12,
+                4,
+                widget.onDismissPreferredIssue != null ? 4 : 12,
+                4,
+              ),
               decoration: BoxDecoration(
                 color: context.appAccentLight,
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: context.appAccent.withValues(alpha: 0.25),
+                  color: context.appAccent.withValues(alpha: 0.22),
                 ),
               ),
               child: Row(
                 children: [
                   Icon(
                     Icons.search_rounded,
-                    size: 15,
+                    size: 16,
                     color: context.appAccent,
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       'Check: $issueLabel',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                         color: context.appAccent,
                       ),
                     ),
                   ),
                   if (widget.onDismissPreferredIssue != null)
-                    GestureDetector(
-                      onTap: widget.onDismissPreferredIssue,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: Icon(
-                          Icons.close_rounded,
-                          size: 15,
-                          color: context.appAccent,
-                        ),
+                    IconButton(
+                      tooltip: 'Clear',
+                      onPressed: widget.onDismissPreferredIssue,
+                      constraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 44,
                       ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
-        // ── Slim Tier 1 guidance banner ────────────────────────────────────
-        if (!widget.hasVerifiedAccounts) ...[
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: context.appSurfaceAlt,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: context.appBorder),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.bolt_rounded,
-                    size: 16,
-                    color: context.appAccent,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Want instant results for all applied IPOs with no CAPTCHA?',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.25,
-                        color: context.appInkMuted,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  GestureDetector(
-                    onTap: widget.onSwitchToSavedAccounts,
-                    child: Text(
-                      'Saved Accounts',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 18,
                         color: context.appAccent,
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
           ),
         ],
-        const SizedBox(height: 8),
-        // ── Embedded Official CDSC Portal ──────────────────────────────────
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: context.appBorder),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: CdscResultWebView(
-                key: _webViewKey,
-                webViewBuilder: widget.webViewBuilder,
-              ),
+        // ── Tier 1 MeroShare guidance banner ───────────────────────────────
+        if (!widget.hasVerifiedAccounts) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: SurfaceCard(
+              radius: 16,
+              color: context.appSurfaceAlt,
+              padding: isCompact
+                  ? const EdgeInsets.fromLTRB(12, 8, 8, 4)
+                  : const EdgeInsets.fromLTRB(14, 8, 8, 8),
+              child: isCompact
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.bolt_rounded,
+                              size: 17,
+                              color: context.appAccent,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Want instant results for applied IPOs?',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.3,
+                                  color: context.appInkMuted,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        TextButton(
+                          onPressed: widget.onSwitchToSavedAccounts,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(44, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('Saved Accounts'),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Icon(
+                          Icons.bolt_rounded,
+                          size: 17,
+                          color: context.appAccent,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Want instant results for applied IPOs?',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.3,
+                              color: context.appInkMuted,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        TextButton(
+                          onPressed: widget.onSwitchToSavedAccounts,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(44, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text('Saved Accounts'),
+                        ),
+                      ],
+                    ),
             ),
+          ),
+        ],
+        // ── Default inline bulk automatic result check ─────────────────────
+        Expanded(
+          child: AutoResultCheckPanel(
+            key: _autoPanelKey,
+            targets: targets,
+            preferredIssueLabel: widget.preferredIssueLabel,
+            ocrEngine: widget.captchaOcrEngine,
+            portalClient: widget.cdscPortalClient,
+            onManualCheck: _openManualCheck,
+            onAddBoid: _openAddBoidSheet,
+            onRemoveTarget: (target) {
+              final guestId = guestIdByBoid[target.boid];
+              if (guestId != null) {
+                _deleteGuestBoid(guestId);
+              }
+            },
+            canRemoveTarget: (target) =>
+                guestIdByBoid.containsKey(target.boid),
           ),
         ),
       ],
-    );
-  }
-}
-
-class _SavedBoidChip extends StatelessWidget {
-  final _BoidChipEntry entry;
-  final VoidCallback onTap;
-  final VoidCallback? onDelete;
-
-  const _SavedBoidChip({
-    required this.entry,
-    required this.onTap,
-    this.onDelete,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: context.appSurface,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: EdgeInsets.fromLTRB(10, 0, onDelete != null ? 4 : 10, 0),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: context.appBorder),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.copy_rounded,
-                size: 13,
-                color: context.appInkMuted,
-              ),
-              const SizedBox(width: 5),
-              Text(
-                entry.label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: context.appInk,
-                ),
-              ),
-              const SizedBox(width: 5),
-              Text(
-                entry.maskedBoid,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontFamily: 'monospace',
-                  color: context.appInkMuted,
-                ),
-              ),
-              if (onDelete != null) ...[
-                const SizedBox(width: 2),
-                InkWell(
-                  onTap: onDelete,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      Icons.close_rounded,
-                      size: 14,
-                      color: context.appInkMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -546,7 +469,7 @@ class _AddGuestBoidSheetState extends State<_AddGuestBoidSheet> {
         ),
         child: SafeArea(
           top: false,
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -567,7 +490,13 @@ class _AddGuestBoidSheetState extends State<_AddGuestBoidSheet> {
                     ),
                     IconButton(
                       tooltip: 'Close',
-                      onPressed: _saving ? null : () => Navigator.of(context).pop(),
+                      constraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 44,
+                      ),
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.of(context).pop(),
                       icon: Icon(
                         Icons.close_rounded,
                         size: 20,
@@ -577,7 +506,7 @@ class _AddGuestBoidSheetState extends State<_AddGuestBoidSheet> {
                   ],
                 ),
                 Text(
-                  'Stored encrypted on this device only for quick 1-tap copy.',
+                  'Stored encrypted on this device only.',
                   style: TextStyle(fontSize: 12, color: context.appInkMuted),
                 ),
                 const SizedBox(height: 14),
