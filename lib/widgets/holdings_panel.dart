@@ -260,7 +260,7 @@ class _AccountSection extends StatelessWidget {
           const SizedBox(height: 8),
         ],
         if (data != null && data.holdings.isEmpty)
-          Text('No shares in this account.', style: muted),
+          Text('MeroShare reported no shares in this account.', style: muted),
         if (data != null)
           for (final h in data.holdings) ...[
             _HoldingCard(accountId: account.id, holding: h, storage: storage),

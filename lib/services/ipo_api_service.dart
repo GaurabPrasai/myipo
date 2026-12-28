@@ -774,8 +774,13 @@ class IpoApiService {
       received += list.length;
       for (final row in list.whereType<Map>()) {
         final symbol = _symbolOf(row['script']);
-        final units = _toDouble(row['currentBalance']) ?? 0;
-        if (symbol.isEmpty || units <= 0) continue;
+        final units = _toDouble(row['currentBalance']);
+        if (symbol.isEmpty || units == null) {
+          throw const IpoApiException(
+            'MeroShare sent shares in a format this app cannot read.',
+          );
+        }
+        if (units <= 0) continue;
         holdings[symbol] = Holding(
           symbol: symbol,
           companyName: (row['scriptDesc'] ?? '').toString().trim(),
@@ -784,6 +789,13 @@ class IpoApiService {
         );
       }
       final total = _toDouble(data['totalItems']) ?? 0;
+      if (list.isEmpty && received < total) {
+        // Never report "no shares" when MeroShare says there are some.
+        throw const IpoApiException(
+          'MeroShare did not send all the shares in this account. '
+          'Please retry.',
+        );
+      }
       if (list.isEmpty || received >= total) break;
     }
 

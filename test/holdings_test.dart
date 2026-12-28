@@ -161,6 +161,29 @@ void main() {
       expect(log, hasLength(1)); // no pointless cost request
     });
 
+    test('shares it cannot read are an error, not an empty account', () async {
+      for (final reply in [
+        {'meroShareMyPortfolio': <Object>[], 'totalItems': 3},
+        {
+          'meroShareMyPortfolio': [
+            {'script': 'ABC', 'balance': 10},
+          ],
+          'totalItems': 1,
+        },
+        {
+          'meroShareMyPortfolio': [
+            {'symbol': 'ABC', 'currentBalance': 10},
+          ],
+          'totalItems': 1,
+        },
+      ]) {
+        await expectLater(
+          _api(portfolio: (_) => reply).fetchHoldings(account: _account()),
+          throwsA(isA<IpoApiException>()),
+        );
+      }
+    });
+
     test('an unknown response is an error, so saved shares survive', () {
       expect(
         _api(
