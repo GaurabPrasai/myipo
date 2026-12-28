@@ -8,7 +8,6 @@ import '../models/ipo.dart';
 import '../models/portfolio.dart';
 import '../services/feed_service.dart';
 import '../services/ipo_api_service.dart';
-import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/portfolio_math.dart';
@@ -215,17 +214,6 @@ class _DashboardScreenState extends State<DashboardScreen>
           final openIpos = await IpoApiService.instance.fetchOpenIpos(
             account: account,
           );
-
-          if (widget.storage.notificationsEnabled) {
-            final seen = widget.storage.seenIpoIds;
-            for (final ipo in openIpos) {
-              if (!seen.contains(ipo.id)) {
-                await NotificationService.instance.notifyNewIpo(ipo);
-                await widget.storage.markIpoSeen(ipo.id);
-                seen.add(ipo.id);
-              }
-            }
-          }
 
           await widget.storage.cacheOpenIpos(openIpos);
           meroshareOpen = openIpos;

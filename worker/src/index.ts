@@ -1,11 +1,13 @@
-import { detectTransitions } from './diff';
+import { detectTransitions, type AlertLedger } from './diff';
 import { sendFcmTopics } from './fcm';
 import {
   mergeIssuesWithResults,
   normalizeCalendarEvents,
   normalizeCdscResults,
   normalizeIssues,
+  nepalToday,
   normalizeLtpMap,
+  refreshIssueStatuses,
 } from './normalize';
 import type {
   CalendarResponse,
@@ -18,7 +20,12 @@ import type {
 const KV_ISSUES = 'issues:v1';
 const KV_CALENDAR = 'calendar:v1';
 const KV_LTP = 'ltp:v1';
+// Written before the ledger existed; read once to carry reminders over.
 const KV_CLOSING_SENT = 'closing_sent:v1';
+const KV_ALERT_LEDGER = 'alert_ledger:v1';
+// Last good copy of each source, reused while that source is unavailable.
+const KV_SOURCE_PRIMARY = 'source_primary:v1';
+const KV_SOURCE_CDSC = 'source_cdsc:v1';
 
 const DEFAULT_CDSC_RESULTS_URL =
   'https://iporesult.cdsc.com.np/result/companyShares/fileUploaded';
@@ -57,6 +64,30 @@ async function fetchJsonOrNull(url: string): Promise<unknown | null> {
   }
 }
 
+/** Skips unchanged writes to stay well inside the daily KV write limit. */
+async function putIfChanged(
+  env: Env,
+  key: string,
+  previous: unknown,
+  value: unknown,
+): Promise<void> {
+  const body = JSON.stringify(value);
+  if (previous !== null && JSON.stringify(previous) === body) return;
+  await env.MYIPO_KV.put(key, body);
+}
+
+async function loadAlertLedger(
+  env: Env,
+  stored: AlertLedger | null,
+  now: Date,
+): Promise<AlertLedger> {
+  if (stored) return stored;
+  const closingIds =
+    (await env.MYIPO_KV.get<string[]>(KV_CLOSING_SENT, 'json')) ?? [];
+  const today = nepalToday(now);
+  return Object.fromEntries(closingIds.map((id) => [`closing:${id}`, today]));
+}
+
 export async function runSync(
   env: Env,
   now: Date = new Date(),
@@ -72,8 +103,18 @@ export async function runSync(
   const updatedAt = now.toISOString();
   const prevRaw = await env.MYIPO_KV.get<IssuesResponse>(KV_ISSUES, 'json');
   const prevIssues: NormalizedIssue[] = prevRaw?.issues ?? [];
-  const prevClosingIds =
-    (await env.MYIPO_KV.get<string[]>(KV_CLOSING_SENT, 'json')) ?? [];
+  const storedPrimary = await env.MYIPO_KV.get<NormalizedIssue[]>(
+    KV_SOURCE_PRIMARY,
+    'json',
+  );
+  const storedCdsc = await env.MYIPO_KV.get<NormalizedIssue[]>(
+    KV_SOURCE_CDSC,
+    'json',
+  );
+  const storedLedger = await env.MYIPO_KV.get<AlertLedger>(
+    KV_ALERT_LEDGER,
+    'json',
+  );
 
   let primaryIssues: NormalizedIssue[] = [];
   if (env.ISSUES_UPSTREAM_URL) {
@@ -85,10 +126,28 @@ export async function runSync(
   const cdscRaw = await fetchJsonOrNull(cdscUrl);
   const cdscIssues = cdscRaw ? normalizeCdscResults(cdscRaw) : [];
 
-  const mergedIssues =
-    primaryIssues.length > 0 || cdscIssues.length > 0
-      ? mergeIssuesWithResults(primaryIssues, cdscIssues)
-      : prevIssues;
+  // A source that returns nothing is treated as unavailable: keep its last good
+  // data (or the previous merged feed, before any was stored) so its issues do
+  // not vanish now and look brand new when it recovers.
+  const lastPrimary =
+    storedPrimary ?? prevIssues.filter((i) => !i.id.startsWith('cdsc-'));
+  const lastCdsc = storedCdsc ?? prevIssues.filter((i) => i.resultAvailable);
+  const mergedIssues = mergeIssuesWithResults(
+    primaryIssues.length > 0
+      ? primaryIssues
+      : refreshIssueStatuses(lastPrimary, now),
+    cdscIssues.length > 0 ? cdscIssues : lastCdsc,
+  );
+  const firstDataFromSource =
+    (primaryIssues.length > 0 && lastPrimary.length === 0) ||
+    (cdscIssues.length > 0 && lastCdsc.length === 0);
+
+  if (primaryIssues.length > 0) {
+    await putIfChanged(env, KV_SOURCE_PRIMARY, storedPrimary, primaryIssues);
+  }
+  if (cdscIssues.length > 0) {
+    await putIfChanged(env, KV_SOURCE_CDSC, storedCdsc, cdscIssues);
+  }
 
   const issuesPayload: IssuesResponse = { updatedAt, issues: mergedIssues };
   await env.MYIPO_KV.put(KV_ISSUES, JSON.stringify(issuesPayload));
@@ -119,13 +178,14 @@ export async function runSync(
     }
   }
 
-  const { notifications, updatedClosingIds } = detectTransitions(
+  const { notifications, ledger } = detectTransitions(
     prevIssues,
     mergedIssues,
     now,
-    prevClosingIds,
+    await loadAlertLedger(env, storedLedger, now),
+    firstDataFromSource,
   );
-  await env.MYIPO_KV.put(KV_CLOSING_SENT, JSON.stringify(updatedClosingIds));
+  await putIfChanged(env, KV_ALERT_LEDGER, storedLedger, ledger);
 
   let pushesSent = 0;
   let pushesFailed = 0;

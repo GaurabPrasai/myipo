@@ -297,25 +297,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onChanged: _toggleNotifications,
                 ),
               ),
-              if (notif) ...[
-                const FlatDivider(indent: 66, endIndent: 16),
-                SettingsRow(
-                  icon: Icons.notifications_active_outlined,
-                  title: 'Reset seen IPOs',
-                  subtitle: 'Re-notify for all current open IPOs',
-                  iconColor: context.appAccent,
-                  onTap: () async {
-                    await widget.storage.clearSeenIpos();
-                    HapticFeedback.lightImpact();
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Reset — you will be re-notified'),
-                      ),
-                    );
-                  },
-                ),
-              ],
             ],
           ),
           const SizedBox(height: 20),
