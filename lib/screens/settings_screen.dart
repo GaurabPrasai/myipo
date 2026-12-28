@@ -7,6 +7,7 @@ import '../services/push_service.dart';
 import '../services/storage_service.dart';
 import '../services/notification_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/backup_settings.dart';
 import '../widgets/shared_widgets.dart';
 
 // Tracks pubspec.yaml `version`; override at build time with --dart-define=APP_VERSION=...
@@ -301,6 +302,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 20),
 
+          // ── Backup ──────────────────────────────────────────────────
+          _Section(
+            title: 'Backup and import',
+            children: [BackupSettings(storage: s)],
+          ),
+          const SizedBox(height: 20),
+
           // ── Data ────────────────────────────────────────────────────
           _Section(
             title: 'Data',
@@ -431,7 +439,7 @@ class _PrivacyNote extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'MeroShare credentials are encrypted and stored on this device only. Public IPO data and MeroShare endpoints are fetched directly from your device.',
+                  'MeroShare credentials are encrypted and stored on this device only, unless you save an encrypted backup file yourself. Public IPO data and MeroShare endpoints are fetched directly from your device.',
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.45,

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 import '../models/account.dart';
 import '../models/apply_journal.dart';
 import '../models/calendar_event.dart';
@@ -10,6 +11,7 @@ import '../models/guest_boid.dart';
 import '../models/holding.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
+import 'backup_service.dart';
 
 /// Raised when encrypted credential storage fails to persist secrets.
 class SecureStorageException implements Exception {
@@ -21,6 +23,49 @@ class SecureStorageException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// How the contents of a backup compare with what is already on this device.
+class RestoreSummary {
+  final int newAccounts;
+  final int existingAccounts;
+  final int newGuestBoids;
+  final int existingGuestBoids;
+  final int newTrades;
+  final int existingTrades;
+
+  /// Typed-in average costs that this device does not have yet.
+  final int newShareCosts;
+
+  const RestoreSummary({
+    required this.newAccounts,
+    required this.existingAccounts,
+    required this.newGuestBoids,
+    required this.existingGuestBoids,
+    required this.newTrades,
+    required this.existingTrades,
+    required this.newShareCosts,
+  });
+
+  int get existing => existingAccounts + existingGuestBoids + existingTrades;
+}
+
+class _RestorePlan {
+  final List<Account> accounts;
+  final List<Account> changedAccounts;
+  final List<GuestBoid> guestBoids;
+  final List<AllotedTrade> trades;
+  final Map<String, AccountHoldings> holdings;
+  final RestoreSummary summary;
+
+  const _RestorePlan({
+    required this.accounts,
+    required this.changedAccounts,
+    required this.guestBoids,
+    required this.trades,
+    required this.holdings,
+    required this.summary,
+  });
 }
 
 class StorageService extends ChangeNotifier {
@@ -579,6 +624,240 @@ class StorageService extends ChangeNotifier {
     try {
       await _secure.delete(key: _applyJournalKey);
     } catch (_) {}
+  }
+
+  // ── Backup, restore and import ─────────────────────────────────────────────
+
+  BackupData exportBackupData() => BackupData(
+    accounts: getAccounts(),
+    guestBoids: getGuestBoids(),
+    trades: getTrades(),
+    holdings: _holdings.values.toList(),
+  );
+
+  /// The saved account that [candidate] stands for. Falls back to the DEMAT or
+  /// login because re-adding an account by hand gives it a new id.
+  Account? _matchingAccount(Account candidate) {
+    for (final a in _accounts) {
+      if (a.id == candidate.id) return a;
+    }
+    for (final a in _accounts) {
+      final sameDemat = a.demat.isNotEmpty && a.demat == candidate.demat;
+      final sameLogin =
+          a.username.isNotEmpty &&
+          a.dpClientId.isNotEmpty &&
+          a.username == candidate.username &&
+          a.dpClientId == candidate.dpClientId;
+      if (sameDemat || sameLogin) return a;
+    }
+    return null;
+  }
+
+  static String _tradeKey(String accountId, String ipoId) =>
+      '$accountId|$ipoId';
+
+  /// Compares [data] with this device without changing anything.
+  RestoreSummary previewRestore(BackupData data) => _planRestore(data).summary;
+
+  _RestorePlan _planRestore(BackupData data, {bool overwrite = false}) {
+    final accounts = List<Account>.of(_accounts);
+    final changedAccounts = <Account>[];
+    final localIds = <String, String>{};
+    var newAccounts = 0;
+    for (final incoming in data.accounts) {
+      final existing = _matchingAccount(incoming);
+      if (existing == null) {
+        if (localIds.containsKey(incoming.id)) continue;
+        localIds[incoming.id] = incoming.id;
+        accounts.add(incoming);
+        changedAccounts.add(incoming);
+        newAccounts++;
+        continue;
+      }
+      localIds[incoming.id] = existing.id;
+      if (overwrite) {
+        final merged = incoming.copyWith(id: existing.id);
+        accounts[accounts.indexOf(existing)] = merged;
+        changedAccounts.add(merged);
+      }
+    }
+
+    final guestBoids = List<GuestBoid>.of(_guestBoids);
+    var newGuestBoids = 0;
+    for (final incoming in data.guestBoids) {
+      final index = guestBoids.indexWhere((g) => g.boid == incoming.boid);
+      if (index < 0) {
+        final idTaken = guestBoids.any((g) => g.id == incoming.id);
+        guestBoids.add(
+          idTaken
+              ? GuestBoid(
+                  id: const Uuid().v4(),
+                  label: incoming.label,
+                  boid: incoming.boid,
+                )
+              : incoming,
+        );
+        newGuestBoids++;
+      } else if (overwrite) {
+        guestBoids[index] = GuestBoid(
+          id: guestBoids[index].id,
+          label: incoming.label,
+          boid: incoming.boid,
+        );
+      }
+    }
+
+    final trades = getTrades();
+    var newTrades = 0;
+    for (final incoming in data.trades) {
+      final accountId = localIds[incoming.accountId] ?? incoming.accountId;
+      final trade = accountId == incoming.accountId
+          ? incoming
+          : AllotedTrade.fromJson({
+              ...incoming.toJson(),
+              'accountId': accountId,
+            });
+      final key = _tradeKey(trade.accountId, trade.ipoId);
+      final index = trades.indexWhere(
+        (t) => t.id == trade.id || _tradeKey(t.accountId, t.ipoId) == key,
+      );
+      if (index < 0) {
+        trades.add(trade);
+        newTrades++;
+      } else if (overwrite) {
+        trades[index] = trade;
+      }
+    }
+
+    // MeroShare can sync shares again but not the costs typed in by the user,
+    // so an account that already has shares here only takes those costs.
+    final holdings = Map.of(_holdings);
+    var newShareCosts = 0;
+    for (final incoming in data.holdings) {
+      final accountId = localIds[incoming.accountId];
+      if (accountId == null) continue;
+      final existing = holdings[accountId];
+      if (existing == null) {
+        holdings[accountId] = AccountHoldings(
+          accountId: accountId,
+          syncedAt: incoming.syncedAt,
+          waccLoaded: incoming.waccLoaded,
+          holdings: incoming.holdings,
+        );
+        newShareCosts += incoming.typedCostCount;
+        continue;
+      }
+      final typed = {
+        for (final h in incoming.holdings) h.symbol: ?h.manualWacc,
+      };
+      final merged = existing.withHoldings([
+        for (final h in existing.holdings)
+          h.withManualWacc(
+            overwrite
+                ? typed[h.symbol] ?? h.manualWacc
+                : h.manualWacc ?? typed[h.symbol],
+          ),
+      ]);
+      newShareCosts += merged.typedCostCount - existing.typedCostCount;
+      holdings[accountId] = merged;
+    }
+
+    return _RestorePlan(
+      accounts: accounts,
+      changedAccounts: changedAccounts,
+      guestBoids: guestBoids,
+      trades: trades,
+      holdings: holdings,
+      summary: RestoreSummary(
+        newAccounts: newAccounts,
+        existingAccounts: data.accounts.length - newAccounts,
+        newGuestBoids: newGuestBoids,
+        existingGuestBoids: data.guestBoids.length - newGuestBoids,
+        newTrades: newTrades,
+        existingTrades: data.trades.length - newTrades,
+        newShareCosts: newShareCosts,
+      ),
+    );
+  }
+
+  /// Merges a backup into this device. Nothing already saved is removed; items
+  /// in both places keep the device's copy unless [overwrite] is true.
+  ///
+  /// Encrypted writes happen first and are undone if one fails, so a failed
+  /// restore leaves the saved accounts as they were.
+  Future<RestoreSummary> restoreBackup(
+    BackupData data, {
+    bool overwrite = false,
+  }) async {
+    final plan = _planRestore(data, overwrite: overwrite);
+    final written = <Account>[];
+    try {
+      for (final account in plan.changedAccounts) {
+        written.add(account);
+        if (!await _writeSecret(account)) throw const SecureStorageException();
+      }
+      await _writeGuestBoids(plan.guestBoids);
+      await _writeHoldings(plan.holdings);
+    } catch (_) {
+      try {
+        await _writeGuestBoids(_guestBoids);
+      } catch (_) {}
+      for (final account in written) {
+        final previous = getAccount(account.id);
+        if (previous == null) {
+          await _deleteSecret(account.id);
+        } else {
+          await _writeSecret(previous);
+        }
+      }
+      throw const SecureStorageException(
+        'Could not save the backup securely on this device. Nothing was restored.',
+      );
+    }
+
+    _accounts = plan.accounts;
+    _guestBoids = plan.guestBoids;
+    _holdings = plan.holdings;
+    await _persistAccounts();
+    await _prefs.setStringList(
+      _tradesKey,
+      plan.trades.map((t) => jsonEncode(t.toJson())).toList(),
+    );
+    _accountsRevision++;
+    _guestBoidsRevision++;
+    _tradesRevision++;
+    notifyListeners();
+    return plan.summary;
+  }
+
+  /// Saves several BOIDs in one write, skipping any that are already saved.
+  /// Returns how many were added.
+  Future<int> addGuestBoids(Iterable<GuestBoid> items) async {
+    final next = List<GuestBoid>.of(_guestBoids);
+    final known = {for (final g in next) g.boid};
+    for (final item in items) {
+      if (known.add(item.boid)) next.add(item);
+    }
+    final added = next.length - _guestBoids.length;
+    if (added == 0) return 0;
+    await _writeGuestBoids(next);
+    _guestBoids = next;
+    _guestBoidsRevision++;
+    notifyListeners();
+    return added;
+  }
+
+  Future<void> _writeGuestBoids(List<GuestBoid> items) async {
+    try {
+      await _secure.write(
+        key: _guestBoidsKey,
+        value: jsonEncode(items.map((g) => g.toJson()).toList()),
+      );
+    } catch (_) {
+      throw const SecureStorageException(
+        'Could not save BOIDs securely on this device. Please try again.',
+      );
+    }
   }
 
   // ── Clear ──────────────────────────────────────────────────────────────────
