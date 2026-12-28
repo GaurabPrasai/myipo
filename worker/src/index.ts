@@ -83,7 +83,7 @@ export async function runSync(
 
   const cdscUrl = env.CDSC_RESULTS_URL || DEFAULT_CDSC_RESULTS_URL;
   const cdscRaw = await fetchJsonOrNull(cdscUrl);
-  const cdscIssues = cdscRaw ? normalizeCdscResults(cdscRaw, now) : [];
+  const cdscIssues = cdscRaw ? normalizeCdscResults(cdscRaw) : [];
 
   const mergedIssues =
     primaryIssues.length > 0 || cdscIssues.length > 0

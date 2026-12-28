@@ -7,6 +7,11 @@ import type {
 } from './types';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const NEPAL_OFFSET_MS = 345 * 60_000;
+
+export function nepalToday(now: Date = new Date()): string {
+  return new Date(now.getTime() + NEPAL_OFFSET_MS).toISOString().slice(0, 10);
+}
 
 function toIsoDate(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
@@ -75,14 +80,16 @@ export function normalizeIssueStatus(
   }
   if (ISO_DATE_RE.test(openDate) && openDate > todayIso) return 'upcoming';
   if (ISO_DATE_RE.test(closeDate) && closeDate < todayIso) return 'closed';
-  return 'open';
+  return ISO_DATE_RE.test(openDate) && ISO_DATE_RE.test(closeDate)
+    ? 'open'
+    : 'upcoming';
 }
 
 export function normalizeIssues(
   raw: unknown,
   now: Date = new Date(),
 ): NormalizedIssue[] {
-  const todayIso = now.toISOString().slice(0, 10);
+  const todayIso = nepalToday(now);
   const items = extractArray(raw, [
     'issues',
     'content',
@@ -97,6 +104,7 @@ export function normalizeIssues(
     if (!entry || typeof entry !== 'object') continue;
     const map = entry as Record<string, unknown>;
     if (map.isActive === false) continue;
+    if (String(map.status ?? '').trim().toLowerCase() === 'proposed') continue;
 
     const id = String(map.id ?? map.companyShareId ?? map.issueId ?? '').trim();
     const companyName = String(
@@ -184,10 +192,7 @@ export function normalizeIssues(
 /**
  * Extracts published public results from CDSC `companyShares/fileUploaded`.
  */
-export function normalizeCdscResults(
-  raw: unknown,
-  now: Date = new Date(),
-): NormalizedIssue[] {
+export function normalizeCdscResults(raw: unknown): NormalizedIssue[] {
   if (!raw || typeof raw !== 'object') return [];
   const root = raw as Record<string, unknown>;
   const body =
@@ -199,7 +204,6 @@ export function normalizeCdscResults(
     : Array.isArray(body.companyShares)
       ? body.companyShares
       : [];
-  const todayIso = now.toISOString().slice(0, 10);
 
   const out: NormalizedIssue[] = [];
   for (const item of list) {
@@ -217,8 +221,8 @@ export function normalizeCdscResults(
       symbol,
       type: 'IPO',
       status: 'result_out',
-      openDate: todayIso,
-      closeDate: todayIso,
+      openDate: '',
+      closeDate: '',
       sharePrice: 100,
       minShares: 10,
       resultAvailable,
@@ -286,7 +290,7 @@ export function normalizeCalendarEvents(
   defaultEventType: CalendarEventType = 'other',
   now: Date = new Date(),
 ): CalendarEvent[] {
-  const todayIso = now.toISOString().slice(0, 10);
+  const todayIso = nepalToday(now);
   const items = extractArray(raw, [
     'events',
     'content',

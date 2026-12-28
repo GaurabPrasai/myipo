@@ -132,12 +132,12 @@ class FeedService {
       final now = _now();
       final open = Ipo.filterOpenAt(parsed, now);
       final upcoming = Ipo.filterUpcomingAt(parsed, now);
-      final results = parsed.where((i) => i.hasResult).toList();
+      final results = Ipo.filterRecentResultsAt(parsed, now);
       final updatedAt = DateTime.tryParse(decoded['updatedAt']?.toString() ?? '');
 
       if (storage != null) {
         unawaited(storage.cacheUpcomingIpos(upcoming));
-        if (results.isNotEmpty) unawaited(storage.cacheResultIpos(results));
+        unawaited(storage.cacheResultIpos(results));
         if (open.isNotEmpty && (storage.getCachedOpenIpos()?.isEmpty ?? true)) {
           unawaited(storage.cacheOpenIpos(open));
         }
@@ -162,7 +162,10 @@ class FeedService {
         storage?.getCachedUpcomingIpos() ?? const [],
         now,
       ),
-      results: storage?.getCachedResultIpos() ?? const [],
+      results: Ipo.filterRecentResultsAt(
+        storage?.getCachedResultIpos() ?? const [],
+        now,
+      ),
       fromCache: true,
     );
   }

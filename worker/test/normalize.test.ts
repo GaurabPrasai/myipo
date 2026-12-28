@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   mergeIssuesWithResults,
+  nepalToday,
   normalizeCalendarEvents,
   normalizeCdscResults,
   normalizeIssues,
+  normalizeIssueStatus,
   normalizeLtpMap,
 } from '../src/normalize';
 
@@ -75,17 +77,17 @@ describe('normalizeIssues', () => {
       ],
       now,
     );
-    const cdsc = normalizeCdscResults(
-      {
-        body: {
-          companyShareList: [
-            { id: 99, name: 'Alpha Power Ltd', scrip: 'APL', isFileUploaded: true },
-            { id: 100, name: 'Beta Bank Ltd', scrip: 'BBL', isFileUploaded: true },
-          ],
-        },
+    const cdsc = normalizeCdscResults({
+      body: {
+        companyShareList: [
+          { id: 99, name: 'Alpha Power Ltd', scrip: 'APL', isFileUploaded: true },
+          { id: 100, name: 'Beta Bank Ltd', scrip: 'BBL', isFileUploaded: true },
+        ],
       },
-      now,
-    );
+    });
+
+    expect(cdsc[1].openDate).toBe('');
+    expect(cdsc[1].closeDate).toBe('');
 
     const merged = mergeIssuesWithResults(primary, cdsc);
     expect(merged).toHaveLength(2);
@@ -245,5 +247,84 @@ describe('normalizeCalendarEvents & normalizeLtpMap', () => {
     expect(
       normalizeLtpMap({ data: [{ scrip: 'hdl', ltp: 1450 }] }),
     ).toEqual({ HDL: 1450 });
+  });
+
+  it('skips Proposed rows (e.g. DORDI with null openingDate)', () => {
+    const now = new Date('2026-12-26T06:00:00Z');
+    const issues = normalizeIssues(
+      {
+        data: {
+          content: [
+            {
+              id: 4001,
+              symbol: 'DORDI',
+              name: 'Dordi Khola Jal Vidyut Company Ltd',
+              type: 'Right',
+              status: 'Proposed',
+              openingDate: null,
+              closingDate: null,
+              isActive: true,
+            },
+            {
+              id: 4002,
+              symbol: 'PROP2',
+              name: 'Proposed Case Variant',
+              type: 'Ipo',
+              status: 'proposed',
+              openingDate: null,
+              closingDate: null,
+              isActive: true,
+            },
+            {
+              id: 4003,
+              symbol: 'APP',
+              name: 'Approved Upcoming Co',
+              type: 'Ipo',
+              status: 'ComingSoon',
+              openingDate: null,
+              closingDate: null,
+              isActive: true,
+            },
+          ],
+        },
+      },
+      now,
+    );
+
+    expect(issues.map((i) => i.symbol)).toEqual(['APP']);
+    expect(issues[0].status).toBe('upcoming');
+  });
+
+  it('treats unknown undated status as upcoming while preserving explicit open', () => {
+    expect(normalizeIssueStatus('Unknown', '', '', false, '2026-12-26')).toBe(
+      'upcoming',
+    );
+    expect(normalizeIssueStatus('open', '', '', false, '2026-12-26')).toBe(
+      'open',
+    );
+    expect(
+      normalizeIssueStatus('Unknown', '2026-12-25', '2026-12-28', false, '2026-12-26'),
+    ).toBe('open');
+
+    const issues = normalizeIssues(
+      [
+        {
+          id: 'u-1',
+          companyName: 'Unknown Status Pipeline',
+          status: 'UnderReview',
+          openingDate: null,
+          closingDate: null,
+        },
+      ],
+      new Date('2026-12-26T06:00:00Z'),
+    );
+    expect(issues).toHaveLength(1);
+    expect(issues[0].status).toBe('upcoming');
+  });
+
+  it('computes Nepal calendar day (UTC+5:45) in nepalToday', () => {
+    expect(nepalToday(new Date('2026-12-25T19:00:00Z'))).toBe('2026-12-26');
+    expect(nepalToday(new Date('2026-12-25T18:14:59Z'))).toBe('2026-12-25');
+    expect(nepalToday(new Date('2026-12-25T18:15:00Z'))).toBe('2026-12-26');
   });
 });

@@ -38,7 +38,7 @@ void main() {
                 'type': 'IPO',
                 'status': 'open',
                 'openDate': '2026-12-20',
-                'closeDate': '2026-12-25',
+                'closeDate': '2099-12-25',
                 'sharePrice': 100,
                 'minShares': 10,
                 'resultAvailable': false,
@@ -51,7 +51,7 @@ void main() {
                 'type': 'FPO',
                 'status': 'upcoming',
                 'openDate': '2026-12-28',
-                'closeDate': '2027-01-02',
+                'closeDate': '2099-12-30',
                 'sharePrice': 150,
                 'minShares': 10,
                 'resultAvailable': false,
@@ -132,5 +132,76 @@ void main() {
     expect(merged.first.id, '790');
     expect(merged.first.issueManager, 'Test Capital');
     expect(merged.first.subscriptionRatio, 4.5);
+  });
+
+  test('empty successful feed clears cached results and drops results older than 90 days', () async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final storage = await StorageService.createForTesting(
+      prefs: prefs,
+      secure: const FlutterSecureStorage(),
+    );
+    final now = DateTime(2026, 12, 26, 10);
+
+    await storage.cacheResultIpos([
+      Ipo(
+        id: 'old-res',
+        companyName: 'Old Result Co',
+        symbol: 'ORC',
+        type: 'IPO',
+        openDate: DateTime(2026, 8, 1),
+        closeDate: DateTime(2026, 8, 5),
+        sharePrice: 100,
+        minShares: 10,
+        status: 'result_out',
+        resultAvailable: true,
+      ),
+      Ipo(
+        id: 'recent-res',
+        companyName: 'Recent Result Co',
+        symbol: 'RRC',
+        type: 'IPO',
+        openDate: DateTime(2026, 12, 1),
+        closeDate: DateTime(2026, 12, 5),
+        sharePrice: 100,
+        minShares: 10,
+        status: 'result_out',
+        resultAvailable: true,
+      ),
+    ]);
+
+    // Offline cache read drops >90-day old result.
+    final offlineBefore = FeedService(
+      baseUrl: '',
+      now: () => now,
+    );
+    final cachedBefore = await offlineBefore.fetchIssues(storage: storage);
+    expect(cachedBefore.fromCache, isTrue);
+    expect(cachedBefore.results.map((i) => i.id), ['recent-res']);
+
+    // Successful empty feed clears cached results.
+    final onlineEmpty = FeedService(
+      baseUrl: 'https://myipo-api.example.workers.dev',
+      now: () => now,
+      client: MockClient((_) async => http.Response(
+        jsonEncode({
+          'updatedAt': '2026-12-26T04:15:00Z',
+          'issues': <Object>[],
+        }),
+        200,
+      )),
+    );
+
+    final live = await onlineEmpty.fetchIssues(storage: storage);
+    expect(live.fromCache, isFalse);
+    expect(live.results, isEmpty);
+
+    await Future<void>.delayed(Duration.zero);
+    expect(storage.getCachedResultIpos(), isEmpty);
+
+    final cachedAfter = await offlineBefore.fetchIssues(storage: storage);
+    expect(cachedAfter.fromCache, isTrue);
+    expect(cachedAfter.results, isEmpty);
   });
 }
