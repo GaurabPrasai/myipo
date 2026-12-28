@@ -100,6 +100,9 @@ class AccountHoldings {
     this.waccLoaded = true,
   });
 
+  /// How many shares have an average cost typed in by the user.
+  int get typedCostCount => holdings.where((h) => h.manualWacc != null).length;
+
   /// Keeps costs from [previous] that this sync could not provide: always the
   /// typed-in ones, and MeroShare's own when its WACC report failed to load.
   AccountHoldings carryCostsFrom(AccountHoldings? previous) {

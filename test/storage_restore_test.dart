@@ -2,6 +2,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:myipo/models/account.dart';
 import 'package:myipo/models/guest_boid.dart';
+import 'package:myipo/models/holding.dart';
 import 'package:myipo/models/portfolio.dart';
 import 'package:myipo/services/backup_service.dart';
 import 'package:myipo/services/storage_service.dart';
@@ -59,6 +60,21 @@ AllotedTrade _trade(String id, {String accountId = 'old', String ipo = '9'}) =>
       allotedDate: DateTime(2026, 12, 20),
     );
 
+AccountHoldings _shares(String accountId, {double units = 10, double? cost}) =>
+    AccountHoldings(
+      accountId: accountId,
+      syncedAt: DateTime(2026, 12, 20),
+      holdings: [
+        Holding(
+          symbol: 'THL',
+          companyName: 'Test Hydro',
+          units: units,
+          lastPrice: 300,
+          manualWacc: cost,
+        ),
+      ],
+    );
+
 Future<StorageService> _open() async => StorageService.createForTesting(
   prefs: await SharedPreferences.getInstance(),
   secure: const _FlakySecureStorage(),
@@ -81,6 +97,7 @@ void main() {
       GuestBoid(id: 'g', label: 'Dad', boid: '1301000000000001'),
     ],
     trades: [_trade('t')],
+    holdings: [_shares('old', cost: 100)],
   );
 
   test('restores onto an empty phone and survives a restart', () async {
@@ -139,7 +156,7 @@ void main() {
   test('a failed restore changes nothing', () async {
     await storage.saveAccount(_account('old', password: 'mine'));
     final before = storage.exportBackupData().toJson();
-    for (final failing in ['secret_b', 'guest_boids']) {
+    for (final failing in ['secret_b', 'guest_boids', 'holdings']) {
       _FlakySecureStorage.failOn = failing;
       await expectLater(
         storage.restoreBackup(backup, overwrite: true),
@@ -149,6 +166,23 @@ void main() {
       expect(storage.exportBackupData().toJson(), before);
       expect((await _open()).exportBackupData().toJson(), before);
     }
+  });
+
+  test('brings back typed-in share costs without touching synced shares', () async {
+    await storage.saveAccount(_account('new'));
+    await storage.saveHoldings(_shares('new', units: 25));
+    expect((await storage.restoreBackup(backup)).newShareCosts, 1);
+    var share = storage.getHoldings('new')!.holdings.single;
+    expect((share.units, share.manualWacc), (25, 100));
+
+    await storage.setManualWacc('new', 'THL', 222);
+    expect((await storage.restoreBackup(backup)).newShareCosts, 0);
+    share = (await _open()).getHoldings('new')!.holdings.single;
+    expect(share.manualWacc, 222);
+
+    await storage.restoreBackup(backup, overwrite: true);
+    share = storage.getHoldings('new')!.holdings.single;
+    expect((share.units, share.manualWacc), (25, 100));
   });
 
   test('adds BOIDs in one go and skips saved ones', () async {

@@ -180,6 +180,7 @@ class _BackupSettingsState extends State<BackupSettings> {
       summary.newAccounts,
       summary.newGuestBoids,
       summary.newTrades,
+      summary.newShareCosts,
     );
     _showMessage(
       added.isEmpty
@@ -273,16 +274,18 @@ class _BackupSettingsState extends State<BackupSettings> {
 
 String _count(int count, String noun) => '$count $noun${count == 1 ? '' : 's'}';
 
-String _joinCounts(int accounts, int boids, int trades) => [
+String _joinCounts(int accounts, int boids, int trades, [int costs = 0]) => [
   if (accounts > 0) _count(accounts, 'account'),
   if (boids > 0) _count(boids, 'BOID'),
   if (trades > 0) _count(trades, 'trade'),
+  if (costs > 0) _count(costs, 'share cost'),
 ].join(', ');
 
 String _contents(BackupData data) => _joinCounts(
   data.accounts.length,
   data.guestBoids.length,
   data.trades.length,
+  data.holdings.fold(0, (sum, row) => sum + row.typedCostCount),
 );
 
 // ── Shared sheet layout ───────────────────────────────────────────────────────
@@ -548,7 +551,12 @@ class _RestoreSheetState extends State<_RestoreSheet> {
   @override
   Widget build(BuildContext context) {
     final s = widget.summary;
-    final fresh = _joinCounts(s.newAccounts, s.newGuestBoids, s.newTrades);
+    final fresh = _joinCounts(
+      s.newAccounts,
+      s.newGuestBoids,
+      s.newTrades,
+      s.newShareCosts,
+    );
     final existing = _joinCounts(
       s.existingAccounts,
       s.existingGuestBoids,

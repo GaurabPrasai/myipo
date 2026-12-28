@@ -8,6 +8,7 @@ import 'package:cryptography/dart.dart';
 
 import '../models/account.dart';
 import '../models/guest_boid.dart';
+import '../models/holding.dart';
 import '../models/portfolio.dart';
 
 /// A backup problem with a message that is safe to show to the user.
@@ -24,11 +25,13 @@ class BackupData {
   final List<Account> accounts;
   final List<GuestBoid> guestBoids;
   final List<AllotedTrade> trades;
+  final List<AccountHoldings> holdings;
 
   const BackupData({
     this.accounts = const [],
     this.guestBoids = const [],
     this.trades = const [],
+    this.holdings = const [],
   });
 
   bool get isEmpty => accounts.isEmpty && guestBoids.isEmpty && trades.isEmpty;
@@ -37,6 +40,7 @@ class BackupData {
     'accounts': [for (final a in accounts) a.toJson()],
     'guestBoids': [for (final g in guestBoids) g.toJson()],
     'trades': [for (final t in trades) t.toJson()],
+    'holdings': [for (final h in holdings) h.toJson()],
   };
 
   factory BackupData.fromJson(Map<String, dynamic> json) {
@@ -54,6 +58,7 @@ class BackupData {
         GuestBoid.fromJson,
       ).where((g) => g.id.isNotEmpty && g.boid.isNotEmpty).toList(),
       trades: read('trades', AllotedTrade.fromJson),
+      holdings: read('holdings', AccountHoldings.fromJson),
     );
   }
 }

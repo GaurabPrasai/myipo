@@ -34,6 +34,9 @@ class RestoreSummary {
   final int newTrades;
   final int existingTrades;
 
+  /// Typed-in average costs that this device does not have yet.
+  final int newShareCosts;
+
   const RestoreSummary({
     required this.newAccounts,
     required this.existingAccounts,
@@ -41,6 +44,7 @@ class RestoreSummary {
     required this.existingGuestBoids,
     required this.newTrades,
     required this.existingTrades,
+    required this.newShareCosts,
   });
 
   int get existing => existingAccounts + existingGuestBoids + existingTrades;
@@ -51,6 +55,7 @@ class _RestorePlan {
   final List<Account> changedAccounts;
   final List<GuestBoid> guestBoids;
   final List<AllotedTrade> trades;
+  final Map<String, AccountHoldings> holdings;
   final RestoreSummary summary;
 
   const _RestorePlan({
@@ -58,6 +63,7 @@ class _RestorePlan {
     required this.changedAccounts,
     required this.guestBoids,
     required this.trades,
+    required this.holdings,
     required this.summary,
   });
 }
@@ -626,6 +632,7 @@ class StorageService extends ChangeNotifier {
     accounts: getAccounts(),
     guestBoids: getGuestBoids(),
     trades: getTrades(),
+    holdings: _holdings.values.toList(),
   );
 
   /// The saved account that [candidate] stands for. Falls back to the DEMAT or
@@ -722,11 +729,45 @@ class StorageService extends ChangeNotifier {
       }
     }
 
+    // MeroShare can sync shares again but not the costs typed in by the user,
+    // so an account that already has shares here only takes those costs.
+    final holdings = Map.of(_holdings);
+    var newShareCosts = 0;
+    for (final incoming in data.holdings) {
+      final accountId = localIds[incoming.accountId];
+      if (accountId == null) continue;
+      final existing = holdings[accountId];
+      if (existing == null) {
+        holdings[accountId] = AccountHoldings(
+          accountId: accountId,
+          syncedAt: incoming.syncedAt,
+          waccLoaded: incoming.waccLoaded,
+          holdings: incoming.holdings,
+        );
+        newShareCosts += incoming.typedCostCount;
+        continue;
+      }
+      final typed = {
+        for (final h in incoming.holdings) h.symbol: ?h.manualWacc,
+      };
+      final merged = existing.withHoldings([
+        for (final h in existing.holdings)
+          h.withManualWacc(
+            overwrite
+                ? typed[h.symbol] ?? h.manualWacc
+                : h.manualWacc ?? typed[h.symbol],
+          ),
+      ]);
+      newShareCosts += merged.typedCostCount - existing.typedCostCount;
+      holdings[accountId] = merged;
+    }
+
     return _RestorePlan(
       accounts: accounts,
       changedAccounts: changedAccounts,
       guestBoids: guestBoids,
       trades: trades,
+      holdings: holdings,
       summary: RestoreSummary(
         newAccounts: newAccounts,
         existingAccounts: data.accounts.length - newAccounts,
@@ -734,6 +775,7 @@ class StorageService extends ChangeNotifier {
         existingGuestBoids: data.guestBoids.length - newGuestBoids,
         newTrades: newTrades,
         existingTrades: data.trades.length - newTrades,
+        newShareCosts: newShareCosts,
       ),
     );
   }
@@ -755,7 +797,11 @@ class StorageService extends ChangeNotifier {
         if (!await _writeSecret(account)) throw const SecureStorageException();
       }
       await _writeGuestBoids(plan.guestBoids);
+      await _writeHoldings(plan.holdings);
     } catch (_) {
+      try {
+        await _writeGuestBoids(_guestBoids);
+      } catch (_) {}
       for (final account in written) {
         final previous = getAccount(account.id);
         if (previous == null) {
@@ -771,6 +817,7 @@ class StorageService extends ChangeNotifier {
 
     _accounts = plan.accounts;
     _guestBoids = plan.guestBoids;
+    _holdings = plan.holdings;
     await _persistAccounts();
     await _prefs.setStringList(
       _tradesKey,
