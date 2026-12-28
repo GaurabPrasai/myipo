@@ -273,6 +273,32 @@ void main() {
     expect(sync.running, isFalse);
   });
 
+  test('a refused login is not repeated until the password changes', () async {
+    final storage = await _storage([_account()]);
+    var logins = 0;
+    final sync = HoldingsSync(
+      storage: storage,
+      pacing: Duration.zero,
+      api: IpoApiService(
+        client: MockClient((request) async {
+          expect(request.url.path, endsWith('/meroShare/auth/'));
+          logins++;
+          return _json({'message': 'Invalid password'}, status: 401);
+        }),
+      ),
+    );
+    await sync.run();
+    expect((logins, sync.errorFor('a1')), (1, 'Invalid password'));
+    await sync.run();
+    await sync.run(accountId: 'a1');
+    expect(logins, 1);
+    expect(sync.errorFor('a1'), contains('not tried again'));
+
+    await storage.saveAccount(_account().copyWith(password: 'new'));
+    await sync.run();
+    expect(logins, 2);
+  });
+
   group('screens', () {
     void small(WidgetTester tester) {
       tester.view.physicalSize = const Size(320, 640);

@@ -173,9 +173,14 @@ class IpoApiService {
     }
 
     if (response.statusCode != 200) {
-      throw IpoApiException(
-        _parseErrorMessage(response.body, statusCode: response.statusCode),
+      final message = _parseErrorMessage(
+        response.body,
+        statusCode: response.statusCode,
       );
+      final status = response.statusCode;
+      throw status >= 400 && status < 500 && status != 408 && status != 429
+          ? LoginRejectedException(message)
+          : IpoApiException(message);
     }
 
     final token = response.headers['authorization'];

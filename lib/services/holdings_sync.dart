@@ -25,6 +25,10 @@ class HoldingsSync extends ChangeNotifier {
   String? _currentAccountId;
   final Map<String, String> _errors = {};
 
+  /// Login details MeroShare refused, by account. They are not tried again
+  /// until they change, because repeated failures can lock the account.
+  final Map<String, String> _rejectedLogins = {};
+
   bool get running => _running;
   String? get currentAccountId => _currentAccountId;
 
@@ -50,6 +54,12 @@ class HoldingsSync extends ChangeNotifier {
         if (_disposed || storage.dataResetEpoch != epoch) return;
         final account = storage.getAccount(accounts[i].id);
         if (account == null) continue;
+        if (_rejectedLogins[account.id] == account.authStateKey) {
+          _errors[account.id] =
+              'MeroShare refused this login, so it was not tried again. '
+              'Check the password in Accounts first.';
+          continue;
+        }
         _currentAccountId = account.id;
         _notify();
         try {
@@ -57,6 +67,9 @@ class HoldingsSync extends ChangeNotifier {
           if (storage.dataResetEpoch != epoch) return;
           await storage.saveHoldings(synced);
         } catch (e) {
+          if (e is LoginRejectedException) {
+            _rejectedLogins[account.id] = account.authStateKey;
+          }
           _errors[account.id] = _describe(e);
         }
       }
