@@ -23,8 +23,8 @@ See [`.agents/rules/security-and-clean-room.md`](.agents/rules/security-and-clea
 - `lib/main.dart` — App bootstrap, `ThemeNotifier`, root `AppLockGate` (`local_auth`), 5-tab `MainShell`.
 - `lib/models/` — `account.dart`, `ipo.dart`, `portfolio.dart` (`AllotedTrade`).
 - `lib/screens/` — `dashboard_screen.dart`, `bulk_apply_screen.dart`, `bulk_result_screen.dart`, `accounts_screen.dart`, `portfolio_screen.dart`, `settings_screen.dart`.
-- `lib/services/` — `ipo_api_service.dart`, `storage_service.dart`, `notification_service.dart`.
-- `lib/widgets/` — `account_form_sheet.dart`, `auto_result_check_panel.dart`, `guest_result_panel.dart`, `manual_result_page.dart`, `shared_widgets.dart`.
+- `lib/services/` — `ipo_api_service.dart`, `storage_service.dart`, `notification_service.dart`, `backup_service.dart` (encrypted backup format), `file_transfer_service.dart` (Android file picker channel, native side in `FileTransfer.kt`).
+- `lib/widgets/` — `account_form_sheet.dart`, `auto_result_check_panel.dart`, `backup_settings.dart`, `guest_result_panel.dart`, `manual_result_page.dart`, `shared_widgets.dart`.
 - `lib/theme/app_theme.dart` — Light/dark design tokens & `BuildContext` theme extensions.
 - `lib/capitals.dart` — Offline DP/Capital lookup fallback.
 - `android/app/src/main/AndroidManifest.xml` — Permissions & activity config (`POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `allowBackup="false"`, and `network_security_config.xml` are all set).

@@ -76,7 +76,7 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
 - [ ] **Portfolio sync, C-ASBA balance & encrypted backup**
   - Sync real holdings via `POST /meroShareView/myPortfolio/` + WACC/CGT calculators.
   - Optional per-account C-ASBA bank balance tracker for pre-apply sufficiency warnings.
-  - Passphrase-encrypted local backup/restore (`PBKDF2`/`Argon2id` + `AES-256-GCM` JSON export) + CSV family BOID import/export.
+  - **Done:** passphrase-encrypted backup/restore of accounts, saved BOIDs and trades (`Argon2id` + `AES-256-GCM` JSON file) and CSV family BOID import/export, in Settings.
 - [ ] **Home-screen widget (`home_widget`)**
   - Compact `Open Now & Upcoming IPOs` Android widget powered by cached `/v1/issues` (zero credentials needed).
 - [x] **Android release hardening**
