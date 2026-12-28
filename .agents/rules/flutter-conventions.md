@@ -25,6 +25,10 @@ description: Dart, Flutter UI, dependency hygiene, Android release hardening, an
 - Always test release packaging with obfuscation enabled:
   `flutter build appbundle --release --obfuscate --split-debug-info=build/symbols`
 
+## Workflow
+- Use readable branch names with a type prefix, e.g. `feature/auto-captcha-ocr`, `fix/...`, `chore/...`.
+- Gemini writes the code (through `agy-delegate`); Claude then reviews the diff and runs `flutter analyze` and `flutter test` itself.
+
 ## Code Quality & Verification
 - After editing Dart code, run:
   1. `flutter analyze`

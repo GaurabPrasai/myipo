@@ -62,7 +62,7 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
 - [x] **Flutter FCM & Feed integration**
   - Integrated `firebase_core`, `firebase_messaging`, `com.google.gms.google-services`, `PushService`, `FeedService` (defaulting to live Worker URL), Dashboard Upcoming section, and `CalendarScreen`.
   - Original clean-room `myIpo` branding: royal blue `#3D5FE8` + emerald `#4CC38A` geometric rising-M logo, vector adaptive & Android 13 monochrome icons, light/dark splash screens, unified `myIpo` label, and `1024`/`512` masters under `branding/`.
-  - Perf & size polish: lazy-mounted `MainShell` tabs, cached `ThemeData`, hoisted `DateFormat`/`NumberFormat`, instant offline-seeded DP picker, and tightened ProGuard rules → **`18.47 MB`** `arm64-v8a` release APK (down 64% from `51.04 MB` universal APK), **`1535ms` cold start** (down from `2105ms`), **`4.69%` janky frames**.
+  - Perf & size polish: lazy-mounted `MainShell` tabs, cached `ThemeData`, hoisted `DateFormat`/`NumberFormat`, instant offline-seeded DP picker, and tightened ProGuard rules → **`18.47 MB`** `arm64-v8a` release APK (down 64% from `51.04 MB` universal APK), **`1535ms` cold start** (down from `2105ms`), **`4.69%` janky frames**. *Size since then:* the `arm64-v8a` release APK is now **`53.6 MB`** (Dec 2026); the bundled `13.6 MB` OCR model accounts for part of the increase.
   - Verified via USB `adb` on `4a451da9` (Firebase init OK, zero crashes/R8/TLS errors, visual QA fixes landed for undated TBA issues, dark-mode accent contrast `#7B95FA`, upcoming-first Calendar, and adaptive icon padding).
 
 ---
@@ -86,5 +86,9 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
   - Hardened `AppLockGate` with a 30s background grace timeout and re-auth before revealing passwords/PINs (Phase A).
   - Verified obfuscated release APK & AAB builds with `--obfuscate --split-debug-info=build/symbols` (gitignored).
   - *Pre-publish TODO:* Generate real upload keystore (`android/key.properties` + `upload-keystore.jks`) and replace default Flutter launcher icons & splash screen with final `myipo` artwork before Play Store upload.
+- [x] **Green redesign**
+  - Every screen restyled to the green design, with the new tab order.
+- [x] **Automatic result checking by default**
+  - "Check a BOID" runs the on-device bulk check automatically; the CDSC web page opens only for a manual check after automatic checking fails.
 - [ ] **Future v2 candidates (keep out of MVP)**
   - Watchlist + custom price alerts (Worker Cron -> FCM), lightweight OHLCV charts (TradingView Lightweight Charts), dividend history & promoter lock-in tracker, optional Google Play Billing strictly for server-costly features.

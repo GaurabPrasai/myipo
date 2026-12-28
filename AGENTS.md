@@ -23,13 +23,13 @@ See [`.agents/rules/security-and-clean-room.md`](.agents/rules/security-and-clea
 - `lib/main.dart` — App bootstrap, `ThemeNotifier`, root `AppLockGate` (`local_auth`), 5-tab `MainShell`.
 - `lib/models/` — `account.dart`, `ipo.dart`, `portfolio.dart` (`AllotedTrade`).
 - `lib/screens/` — `dashboard_screen.dart`, `bulk_apply_screen.dart`, `bulk_result_screen.dart`, `accounts_screen.dart`, `portfolio_screen.dart`, `settings_screen.dart`.
-- `lib/services/` — `ipo_api_service.dart`, `storage_service.dart`, `headless_scraper.dart`, `notification_service.dart`.
+- `lib/services/` — `ipo_api_service.dart`, `storage_service.dart`, `notification_service.dart`.
 - `lib/widgets/` — `account_form_sheet.dart`, `auto_result_check_panel.dart`, `guest_result_panel.dart`, `manual_result_page.dart`, `shared_widgets.dart`.
 - `lib/theme/app_theme.dart` — Light/dark design tokens & `BuildContext` theme extensions.
 - `lib/capitals.dart` — Offline DP/Capital lookup fallback.
-- `android/app/src/main/AndroidManifest.xml` — Permissions & activity config (needs `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `allowBackup="false"`, `network_security_config.xml`).
-- `android/app/build.gradle.kts` — Android build config (still uses placeholder `applicationId = "com.example.myipo"` and debug signing for release).
-- `pubspec.yaml` — Dependencies (currently bundles `.env` in assets and has unused heavy deps to remove in Sprint 1).
+- `android/app/src/main/AndroidManifest.xml` — Permissions & activity config (`POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `allowBackup="false"`, and `network_security_config.xml` are all set).
+- `android/app/build.gradle.kts` — Android build config (`applicationId = "com.gp.myipo"`; release builds fall back to debug signing until `android/key.properties` exists).
+- `pubspec.yaml` — Dependencies; `assets:` bundles only `assets/models/` (OCR model), never `.env`.
 
 ## Standard Commands
 ```bash
