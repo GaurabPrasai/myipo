@@ -5,6 +5,7 @@ import '../capitals.dart';
 import '../models/account.dart';
 import '../models/account_verification.dart';
 import '../models/capital.dart';
+import '../models/holding.dart';
 import '../models/ipo.dart';
 import '../utils/cdsc_json.dart';
 import 'cdsc_exceptions.dart';
@@ -172,9 +173,14 @@ class IpoApiService {
     }
 
     if (response.statusCode != 200) {
-      throw IpoApiException(
-        _parseErrorMessage(response.body, statusCode: response.statusCode),
+      final message = _parseErrorMessage(
+        response.body,
+        statusCode: response.statusCode,
       );
+      final status = response.statusCode;
+      throw status >= 400 && status < 500 && status != 408 && status != 429
+          ? LoginRejectedException(message)
+          : IpoApiException(message);
     }
 
     final token = response.headers['authorization'];
@@ -728,6 +734,150 @@ class IpoApiService {
         .whereType<Map>()
         .map((e) => mapper(Map<String, dynamic>.from(e)))
         .toList();
+  }
+
+  // ── Holdings (read-only) ───────────────────────────────────────────────────
+
+  static const _holdingsPageSize = 200;
+  static const _maxHoldingsPages = 10;
+
+  /// Fetches the shares held in [account] with MeroShare's last traded prices
+  /// and, when its WACC report loads, their average costs.
+  Future<AccountHoldings> fetchHoldings({required Account account}) async {
+    if (!account.hasValidDemat) {
+      throw const IpoApiException(
+        'This account has no valid DEMAT number. Edit it and verify again.',
+      );
+    }
+    final holdings = <String, Holding>{};
+    var received = 0;
+    for (var page = 1; page <= _maxHoldingsPages; page++) {
+      final data = await _postForMap(account, 'meroShareView/myPortfolio/', {
+        'sortBy': 'script',
+        'demat': [account.demat],
+        // The DP code is digits 4-8 of the DEMAT number.
+        'clientCode': account.demat.substring(3, 8),
+        'page': page,
+        'size': _holdingsPageSize,
+        'sortAsc': true,
+      });
+      final rows = data['meroShareMyPortfolio'];
+      // An account without shares returns null or an empty list here, but the
+      // key itself is always there. Without it, keep the last good sync.
+      if (!data.containsKey('meroShareMyPortfolio') ||
+          (rows != null && rows is! List)) {
+        throw const IpoApiException(
+          'MeroShare returned an unexpected response. Please retry.',
+        );
+      }
+      final list = rows as List? ?? const [];
+      received += list.length;
+      for (final row in list.whereType<Map>()) {
+        final symbol = _symbolOf(row['script']);
+        final units = _toDouble(row['currentBalance']);
+        if (symbol.isEmpty || units == null) {
+          throw const IpoApiException(
+            'MeroShare sent shares in a format this app cannot read.',
+          );
+        }
+        if (units <= 0) continue;
+        holdings[symbol] = Holding(
+          symbol: symbol,
+          companyName: (row['scriptDesc'] ?? '').toString().trim(),
+          units: units,
+          lastPrice: _toDouble(row['lastTransactionPrice']) ?? 0,
+        );
+      }
+      final total = _toDouble(data['totalItems']) ?? 0;
+      if (list.isEmpty && received < total) {
+        // Never report "no shares" when MeroShare says there are some.
+        throw const IpoApiException(
+          'MeroShare did not send all the shares in this account. '
+          'Please retry.',
+        );
+      }
+      if (list.isEmpty || received >= total) break;
+    }
+
+    final costs = holdings.isEmpty
+        ? const <String, ({double wacc, double? units})>{}
+        : await _fetchWaccReport(account);
+    return AccountHoldings(
+      accountId: account.id,
+      syncedAt: _now(),
+      waccLoaded: costs != null,
+      holdings: [
+        for (final h in holdings.values)
+          h.withSyncedWacc(costs?[h.symbol]?.wacc, costs?[h.symbol]?.units),
+      ],
+    );
+  }
+
+  /// Average costs by symbol, or null if the report could not be read. The
+  /// holdings are still useful without it, so this never throws.
+  Future<Map<String, ({double wacc, double? units})>?> _fetchWaccReport(
+    Account account,
+  ) async {
+    try {
+      final data = await _postForMap(account, 'myPurchase/waccReport/', {
+        'demat': account.demat,
+      });
+      if (!data.containsKey('waccReportResponse')) return null;
+      final rows = data['waccReportResponse'] as List? ?? const [];
+      final costs = <String, ({double wacc, double? units})>{};
+      for (final row in rows.whereType<Map>()) {
+        final wacc = _toDouble(row['averageBuyRate']) ?? 0;
+        final symbol = _symbolOf(row['scrip']);
+        if (symbol.isEmpty || wacc <= 0) continue;
+        costs[symbol] = (wacc: wacc, units: _toDouble(row['totalQuantity']));
+      }
+      return costs;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>> _postForMap(
+    Account account,
+    String path,
+    Map<String, dynamic> payload,
+  ) async {
+    final session = await _authenticate(account);
+    final response = await _withWafRetry(
+      () => _client
+          .post(
+            Uri.parse('$_baseUrl/$path'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              'Authorization': session.token,
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(_requestTimeout),
+    );
+    if (response.statusCode != 200) {
+      throw IpoApiException(
+        _parseErrorMessage(response.body, statusCode: response.statusCode),
+      );
+    }
+    final data = _decodeJson(response.body);
+    if (data is! Map) {
+      throw const IpoApiException(
+        'MeroShare returned an unexpected response. Please retry.',
+      );
+    }
+    return Map<String, dynamic>.from(data);
+  }
+
+  static String _symbolOf(dynamic raw) =>
+      (raw ?? '').toString().trim().toUpperCase();
+
+  static double? _toDouble(dynamic raw) {
+    final value = raw is num
+        ? raw.toDouble()
+        : double.tryParse((raw ?? '').toString().replaceAll(',', '').trim());
+    return value != null && value.isFinite ? value : null;
   }
 
   // ── Application ────────────────────────────────────────────────────────────

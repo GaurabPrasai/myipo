@@ -6,11 +6,15 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import '../models/account.dart';
 import '../models/portfolio.dart';
+import '../services/holdings_sync.dart';
+import '../services/ipo_api_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/portfolio_math.dart';
 import '../widgets/app_header.dart';
+import '../widgets/holdings_panel.dart';
 import '../widgets/shared_widgets.dart';
+import 'share_calculator_screen.dart';
 
 final NumberFormat _portfolioIntFmt = NumberFormat('#,##0', 'en_US');
 final NumberFormat _portfolioPriceFmt = NumberFormat('#,##0.##', 'en_US');
@@ -74,7 +78,10 @@ enum _TradeFilter { all, holding, sold }
 
 class PortfolioScreen extends StatefulWidget {
   final StorageService storage;
-  const PortfolioScreen({super.key, required this.storage});
+
+  /// Overrides the shared MeroShare client in tests.
+  final IpoApiService? api;
+  const PortfolioScreen({super.key, required this.storage, this.api});
 
   @override
   State<PortfolioScreen> createState() => _PortfolioScreenState();
@@ -84,10 +91,16 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   List<AllotedTrade> _trades = [];
   _TradeFilter _filter = _TradeFilter.all;
   bool _newestFirst = true;
+  int _tab = 0;
+
+  /// Account whose shares both tabs show; null shows everyone's.
+  String? _personId;
+  late final HoldingsSync _holdingsSync;
 
   @override
   void initState() {
     super.initState();
+    _holdingsSync = HoldingsSync(storage: widget.storage, api: widget.api);
     widget.storage.addListener(_onStorageChanged);
     _reload();
   }
@@ -95,6 +108,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
   @override
   void dispose() {
     widget.storage.removeListener(_onStorageChanged);
+    _holdingsSync.dispose();
     super.dispose();
   }
 
@@ -182,18 +196,30 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final summary = summarizePortfolio(_trades);
-    final holdings = _trades.where((t) => !t.sold).length;
-    final soldCount = _trades.where((t) => t.sold).length;
+    final people = widget.storage
+        .getAccounts()
+        .where(
+          (a) =>
+              _trades.any((t) => t.accountId == a.id) ||
+              (widget.storage.getHoldings(a.id)?.holdings.isNotEmpty ?? false),
+        )
+        .toList();
+    final person = people.where((a) => a.id == _personId).firstOrNull;
+    final trades = person == null
+        ? _trades
+        : _trades.where((t) => t.accountId == person.id).toList();
+    final summary = summarizePortfolio(trades);
+    final holdings = trades.where((t) => !t.sold).length;
+    final soldCount = trades.where((t) => t.sold).length;
     final hasSold = summary.soldTradeCount > 0;
     final totalInvested =
         summary.realizedCostBasis + summary.unrealizedInvested;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
 
     final filtered = switch (_filter) {
-      _TradeFilter.all => _trades,
-      _TradeFilter.holding => _trades.where((t) => !t.sold).toList(),
-      _TradeFilter.sold => _trades.where((t) => t.sold).toList(),
+      _TradeFilter.all => trades,
+      _TradeFilter.holding => trades.where((t) => !t.sold).toList(),
+      _TradeFilter.sold => trades.where((t) => t.sold).toList(),
     };
     final visibleTrades = _newestFirst ? filtered : filtered.reversed.toList();
 
@@ -205,8 +231,12 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
 
     final emptyFilterMessage = switch (_filter) {
       _TradeFilter.sold => 'Nothing sold yet.',
-      _TradeFilter.holding => 'You are not holding any shares.',
-      _TradeFilter.all => '',
+      _TradeFilter.holding =>
+        person == null
+            ? 'You are not holding any shares.'
+            : '${person.name} is not holding any shares.',
+      _TradeFilter.all =>
+        person == null ? '' : 'No trades recorded for ${person.name}.',
     };
 
     return Scaffold(
@@ -218,12 +248,60 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
-                const PageTitle(
+                PageTitle(
                   title: 'Portfolio',
                   subtitle: "Shares you hold and profit you've made.",
+                  trailing: IconButton(
+                    tooltip: 'Share calculator',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ShareCalculatorScreen(),
+                      ),
+                    ),
+                    icon: Icon(
+                      Icons.calculate_outlined,
+                      color: context.appAccent,
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 16),
-                if (_trades.isEmpty)
+                const SizedBox(height: 14),
+                SegmentedTabs(
+                  labels: const ['My trades', 'MeroShare'],
+                  selectedIndex: _tab,
+                  onChanged: (i) => setState(() => _tab = i),
+                ),
+                const SizedBox(height: 14),
+                if (people.length > 1 &&
+                    (_tab == 1 || _trades.isNotEmpty)) ...[
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _FilterChip(
+                          label: 'Everyone',
+                          selected: person == null,
+                          onTap: () => setState(() => _personId = null),
+                        ),
+                        for (final a in people) ...[
+                          const SizedBox(width: 8),
+                          _FilterChip(
+                            label: a.name,
+                            selected: person?.id == a.id,
+                            onTap: () => setState(() => _personId = a.id),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                if (_tab == 1)
+                  HoldingsPanel(
+                    storage: widget.storage,
+                    sync: _holdingsSync,
+                    accountId: person?.id,
+                  )
+                else if (_trades.isEmpty)
                   _EmptyPortfolio(onAdd: _addTrade)
                 else ...[
                   _PortfolioSummaryCard(
@@ -238,7 +316,7 @@ class _PortfolioScreenState extends State<PortfolioScreen> {
                     child: Row(
                       children: [
                         _FilterChip(
-                          label: 'All ${_trades.length}',
+                          label: 'All ${trades.length}',
                           selected: _filter == _TradeFilter.all,
                           onTap: () =>
                               setState(() => _filter = _TradeFilter.all),

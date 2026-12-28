@@ -28,9 +28,10 @@ Reference notes on observed public API contracts for `myipo` implementation. Do 
 | `POST /meroShare/applicantForm/active/search/` | List applied issues / status | Filter uses `searchRoleViewConstants: "VIEW_APPLICANT_FORM_COMPLETE"` + `appliedDate` `BETWEEN 'YYYY-MM-DD' AND 'YYYY-MM-DD'` (default last 2 months, paginate cleanly). Returns `applicantFormId`, `companyShareId`, `statusName`, `statusDescription`, `appliedKitta`. |
 | `GET /meroShare/applicantForm/report/detail/{applicantFormId}` | Detailed allotment result | **Note exact CDSC spelling:** allotted status is `'ALLOTED'` (single `T`). Read `receivedKitta` when allotted. |
 | `POST /meroShare/changePassword/` | Rotate MeroShare password | Req: `{oldPassword, newPassword, confirmPassword}`. Enforce MeroShare rules client-side (4–15 chars, >=3 lowercase letters, differs from current). |
-| `POST /meroShareView/myPortfolio/` | Fetch holdings | Used in Sprint 4 portfolio sync (`meroShareMyPortfolio`). |
+| `POST /meroShareView/myPortfolio/` | Fetch holdings | Req: `{sortBy: "script", demat: [demat], clientCode (5-digit DP code, DEMAT digits 4-8), page, size, sortAsc}`. Res: `meroShareMyPortfolio[]` with `script`, `scriptDesc`, `currentBalance`, `lastTransactionPrice` (numbers may arrive as strings), plus `totalItems`. |
 | `POST /meroShareView/myTransaction/` | Transaction history | Optional Sprint 4 sync. |
-| `POST /myPurchase/search/wacc/`, `/waccReport/`, `/upload/` | WACC lookup & reporting | Sprint 4 WACC calculator integration. |
+| `POST /myPurchase/waccReport/` | Confirmed average costs | Req: `{demat}`. Res: `waccReportResponse[]` with `scrip`, `averageBuyRate`, `totalQuantity`. **Not yet confirmed against a live account**; the app treats any other shape as "no costs" and keeps the holdings. |
+| `POST /myPurchase/search/wacc/`, `/upload/` | Calculate and submit WACC | Unused. `/upload/` changes the user's MeroShare record; the app only reads. |
 | `GET /EDIS/statusName/`, `POST /EDIS/transfer/active/`, `/report/search/`, `/nodel/` | EDIS settlement tracking | Sprint 4 EDIS Center & settlement reminders. |
 
 ---
