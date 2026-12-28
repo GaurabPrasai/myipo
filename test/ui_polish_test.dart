@@ -72,8 +72,8 @@ void main() {
         find.text('Add allotted IPOs to track your returns.'),
         findsOneWidget,
       );
-      expect(find.text('Add Trade'), findsOneWidget);
-      expect(find.text('Avg Return'), findsNothing);
+      expect(find.text('Add trade'), findsOneWidget);
+      expect(find.text('Return on sold'), findsNothing);
       expect(find.text('Invested'), findsNothing);
       expect(find.text('Total Allotted'), findsNothing);
       expect(find.text('REALIZED P&L'), findsNothing);
@@ -95,7 +95,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Add Trade'));
+      await tester.tap(find.text('Add trade'));
       await tester.pumpAndSettle();
 
       expect(find.text('Add Allotted Trade'), findsOneWidget);
@@ -165,8 +165,8 @@ void main() {
       expect(trades.single.issuePrice, 125.5);
       expect(trades.single.accountId, '');
       expect(find.text('Fake Sample Hydro Ltd'), findsOneWidget);
-      expect(find.text('Rs. 125.5'), findsOneWidget);
-      expect(find.text('Avg Return'), findsOneWidget);
+      expect(find.textContaining('Rs 125.5 per unit'), findsOneWidget);
+      expect(find.text('Return on sold'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -199,9 +199,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('Mark as Sold'));
+      await tester.ensureVisible(find.text('Mark as sold'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Mark as Sold'));
+      await tester.tap(find.text('Mark as sold'));
       await tester.pumpAndSettle();
 
       expect(find.text('Sold Price (Rs. per share)'), findsOneWidget);

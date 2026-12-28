@@ -121,7 +121,7 @@ void main() {
       expect(searchCalls, 2);
       expect(find.text('Example Hydro Ltd'), findsOneWidget);
 
-      await tester.tap(find.textContaining('Check Results  ·  2 accounts'));
+      await tester.tap(find.text('Check 2 accounts'));
       await tester.pumpAndSettle();
 
       // No redundant active/search during checkResults; only detail for user1
@@ -131,7 +131,7 @@ void main() {
       expect(migratedSearchAuths, ['tok-user2']);
       expect(detailCalls, 1);
       // Both the table and the result summary sheet show the outcomes.
-      expect(find.text('10 shares'), findsAtLeastNWidgets(1));
+      expect(find.text('10 units'), findsAtLeastNWidgets(1));
       expect(find.text('Not applied'), findsAtLeastNWidgets(1));
     },
   );
@@ -196,7 +196,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.textContaining('Check Results  ·  1 account'));
+      await tester.tap(find.text('Check 1 account'));
       await tester.pumpAndSettle();
 
       expect(find.text('Pending'), findsAtLeastNWidgets(1));
@@ -248,7 +248,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('BOID Guest'));
+      await tester.tap(find.text('Check another BOID'));
       await tester.pumpAndSettle();
 
       expect(find.text('MOCK_CDSC_PORTAL'), findsOneWidget);
