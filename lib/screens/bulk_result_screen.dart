@@ -11,10 +11,11 @@ import '../models/portfolio.dart';
 import '../services/ipo_api_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_header.dart';
 import '../widgets/guest_result_panel.dart';
 import '../widgets/shared_widgets.dart';
 
-final DateFormat _resultDateFmt = DateFormat('MMM d, yyyy');
+final DateFormat _resultDateFmt = DateFormat('d MMM');
 
 /// Cross-tab navigation request sent from Dashboard into [BulkResultScreen].
 class ResultTabRequest {
@@ -66,6 +67,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
   final Map<String, Map<String, String>> _formIdsByAccount = {};
   final Set<String> _loadedFormIdsAccounts = {};
   bool _preferAllAccounts = true;
+  bool _accountsExpanded = false;
   Set<String> _loadedEligibleIds = {};
   Map<String, IpoResult> _results = {};
   bool _loadingTier1 = true;
@@ -224,6 +226,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
         _resultIpos = [];
         _selectedIpo = null;
         _selectedAccountIds.clear();
+        _accountsExpanded = false;
         _formIdsByAccount.clear();
         _loadedFormIdsAccounts.clear();
         _loadedEligibleIds = {};
@@ -571,9 +574,7 @@ class _BulkResultScreenState extends State<BulkResultScreen>
   void _showResultPopup() {
     final ipo = _selectedIpo;
     if (ipo == null) return;
-    final accounts = _eligibleAccounts
-        .where((a) => _results.containsKey(a.id))
-        .toList();
+    final accounts = _sortedCheckedAccounts();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -626,132 +627,362 @@ class _BulkResultScreenState extends State<BulkResultScreen>
     }
   }
 
+  // ── Display helpers ────────────────────────────────────────────────────────
+
+  static int _resultSortRank(IpoResult r) {
+    if (r.isAllotted) return 0;
+    if (r.hasError) return 4;
+    if (r.isPending) return 3;
+    if (r.notApplied) return 2;
+    return 1; // not_allotted
+  }
+
+  List<Account> _sortedCheckedAccounts() {
+    final checked = _eligibleAccounts
+        .where((a) => _results.containsKey(a.id))
+        .toList();
+    final indexById = <String, int>{
+      for (var i = 0; i < checked.length; i++) checked[i].id: i,
+    };
+    checked.sort((a, b) {
+      final ra = _results[a.id];
+      final rb = _results[b.id];
+      final rankA = ra == null ? 5 : _resultSortRank(ra);
+      final rankB = rb == null ? 5 : _resultSortRank(rb);
+      if (rankA != rankB) return rankA.compareTo(rankB);
+      return (indexById[a.id] ?? 0).compareTo(indexById[b.id] ?? 0);
+    });
+    return checked;
+  }
+
+  static String? _accountProblem(Account account, Set<String> eligibleIds) {
+    if (eligibleIds.contains(account.id)) return null;
+    if (account.passwordExpired) return 'Password expired';
+    if (!account.isVerified) return 'Needs verification';
+    if (!account.hasCredentials) return 'No password saved';
+    if (!account.isActive) return 'Inactive';
+    return 'Unavailable';
+  }
+
+  String _heroBreakdownText() {
+    final parts = <String>[
+      if (_notAllottedCount > 0) '$_notAllottedCount not allotted',
+      if (_errorCount > 0) '$_errorCount failed',
+      if (_pendingResultCount > 0) '$_pendingResultCount pending',
+      if (_notAppliedCount > 0) '$_notAppliedCount not applied',
+    ];
+    return parts.join(', ');
+  }
+
+  Future<void> _openIssuePicker() async {
+    if (_checking || _resultIpos.length <= 1) return;
+    HapticFeedback.selectionClick();
+    final picked = await showModalBottomSheet<Ipo>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _ChooseResultSheet(
+        ipos: _resultIpos,
+        selectedId: _selectedIpo?.id,
+      ),
+    );
+    if (!mounted || picked == null) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectedIpo = picked;
+      _results.clear();
+      _doneCount = 0;
+    });
+  }
+
   // ── Build ──────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final canRefresh = _tab == 0
-        ? !_loadingTier1 && !_checking
-        : true;
     return Scaffold(
       backgroundColor: context.appBg,
-      appBar: AppBar(
-        title: const Text('Check Results'),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh_rounded, size: 20),
-            onPressed: canRefresh ? _onRefreshPressed : null,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: SegmentedTabs(
-              labels: const ['Saved Accounts', 'BOID Guest'],
-              selectedIndex: _tab,
-              onChanged: _onTabChanged,
-            ),
-          ),
-          Expanded(
-            child: _tab == 0
-                ? _buildTier1(context)
-                : GuestResultPanel(
-                    key: _guestKey,
-                    storage: widget.storage,
-                    hasVerifiedAccounts: _eligibleAccounts.isNotEmpty,
-                    onSwitchToSavedAccounts: () => _onTabChanged(0),
-                    preferredIssueLabel: _pendingGuestIssueLabel,
-                    onDismissPreferredIssue: () {
-                      if (mounted) {
-                        setState(() => _pendingGuestIssueLabel = null);
-                      }
-                    },
-                    webViewBuilder: widget.guestWebViewBuilder,
+      appBar: AppHeader(storage: widget.storage),
+      body: _tab == 0 ? _buildTier1(context) : _buildGuestView(context),
+    );
+  }
+
+  Widget _buildGuestView(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Saved accounts',
+                onPressed: () => _onTabChanged(0),
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                icon: Icon(
+                  Icons.arrow_back_rounded,
+                  size: 22,
+                  color: context.appInk,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Check a BOID',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.4,
+                      height: 1.2,
+                      color: context.appInk,
+                    ),
                   ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Refresh',
+                onPressed: _onRefreshPressed,
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                icon: Icon(
+                  Icons.refresh_rounded,
+                  size: 20,
+                  color: context.appInk,
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
+        Expanded(
+          child: GuestResultPanel(
+            key: _guestKey,
+            storage: widget.storage,
+            hasVerifiedAccounts: _eligibleAccounts.isNotEmpty,
+            onSwitchToSavedAccounts: () => _onTabChanged(0),
+            preferredIssueLabel: _pendingGuestIssueLabel,
+            onDismissPreferredIssue: () {
+              if (mounted) {
+                setState(() => _pendingGuestIssueLabel = null);
+              }
+            },
+            webViewBuilder: widget.guestWebViewBuilder,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSavedAccountsTitle(BuildContext context) {
+    final canRefresh = !_loadingTier1 && !_checking;
+    return PageTitle(
+      title: 'IPO results',
+      trailing: IconButton(
+        tooltip: 'Refresh',
+        onPressed: canRefresh ? _onRefreshPressed : null,
+        style: IconButton.styleFrom(
+          minimumSize: const Size(44, 44),
+          fixedSize: const Size(44, 44),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        icon: Icon(
+          Icons.refresh_rounded,
+          size: 21,
+          color: canRefresh ? context.appInkMuted : context.appInkLight,
+        ),
       ),
     );
   }
 
+  Widget _buildStateWithGuestButton(BuildContext context, Widget content) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+          child: _buildSavedAccountsTitle(context),
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: max(0.0, constraints.maxHeight - 40),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    content,
+                    const SizedBox(height: 16),
+                    SoftButton(
+                      label: 'Check another BOID',
+                      onPressed: () => _onTabChanged(1),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildTier1(BuildContext context) {
+    final allAccounts = _accounts;
     final eligible = _eligibleAccounts;
     if (_loadingTier1) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AppSpinner(size: 28),
-            const SizedBox(height: 12),
-            Text(
-              'Loading result issues...',
-              style: TextStyle(fontSize: 13, color: context.appInkMuted),
-            ),
-          ],
+      return _buildStateWithGuestButton(
+        context,
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const AppSpinner(size: 28),
+              const SizedBox(height: 12),
+              Text(
+                'Loading result issues...',
+                style: TextStyle(fontSize: 13, color: context.appInkMuted),
+              ),
+            ],
+          ),
         ),
       );
     }
     if (eligible.isEmpty) {
-      return EmptyState(
-        icon: Icons.verified_user_outlined,
-        title: 'No verified accounts',
-        subtitle:
-            'Add and verify a MeroShare account in the Accounts tab to check '
-            'results without a CAPTCHA.',
-        action: OutlinedButton.icon(
-          onPressed: () => _onTabChanged(1),
-          icon: const Icon(Icons.badge_outlined, size: 18),
-          label: const Text('Use BOID Guest Check'),
+      return _buildStateWithGuestButton(
+        context,
+        const EmptyState(
+          icon: Icons.verified_user_outlined,
+          title: 'No verified accounts',
+          subtitle:
+              'Add and verify a MeroShare account in the Accounts tab to check '
+              'results without a CAPTCHA.',
         ),
       );
     }
     if (_tier1Error != null && _resultIpos.isEmpty) {
-      return EmptyState(
-        icon: Icons.wifi_off_rounded,
-        title: 'Could not load results',
-        subtitle: _tier1Error,
-        action: ElevatedButton(
-          onPressed: _loadTier1,
-          child: const Text('Retry'),
+      return _buildStateWithGuestButton(
+        context,
+        EmptyState(
+          icon: Icons.wifi_off_rounded,
+          title: 'Could not load results',
+          subtitle: _tier1Error,
+          action: ElevatedButton(
+            onPressed: _loadTier1,
+            child: const Text('Retry'),
+          ),
         ),
       );
     }
     if (_resultIpos.isEmpty) {
-      return EmptyState(
-        icon: Icons.hourglass_empty_rounded,
-        title: 'No published results yet',
-        subtitle:
-            'Result issues for your applied MeroShare accounts will appear '
-            'here once published.',
-        action: OutlinedButton.icon(
-          onPressed: _loadTier1,
-          icon: const Icon(Icons.refresh_rounded, size: 18),
-          label: const Text('Refresh'),
+      return _buildStateWithGuestButton(
+        context,
+        EmptyState(
+          icon: Icons.hourglass_empty_rounded,
+          title: 'No published results yet',
+          subtitle:
+              'Result issues for your applied MeroShare accounts will appear '
+              'here once published.',
+          action: OutlinedButton.icon(
+            onPressed: _loadTier1,
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Refresh'),
+          ),
         ),
       );
     }
 
-    final allSelected = eligible.isNotEmpty &&
-        eligible.every((a) => _selectedAccountIds.contains(a.id));
-    final selectedCount = eligible
+    final selectedIpo = _selectedIpo ?? _resultIpos.first;
+    final eligibleIds = eligible.map((a) => a.id).toSet();
+    final selectedEligible = eligible
         .where((a) => _selectedAccountIds.contains(a.id))
-        .length;
+        .toList();
+    final selectedCount = selectedEligible.length;
+    final allSelected =
+        eligible.isNotEmpty &&
+        eligible.every((a) => _selectedAccountIds.contains(a.id));
     final canCheck = selectedCount > 0 && _selectedIpo != null && !_checking;
+    final isBeforeChecking = _results.isEmpty && !_checking;
+
+    final displayAccounts = _checking
+        ? selectedEligible
+        : _results.isNotEmpty
+        ? _sortedCheckedAccounts()
+        : selectedEligible;
+
+    final String heroBigLine;
+    final String heroSecondary;
+    if (isBeforeChecking) {
+      heroBigLine = 'Result is out';
+      heroSecondary = 'Check your accounts below';
+    } else if (_checking) {
+      heroBigLine = '$_doneCount of ${selectedEligible.length} checked';
+      heroSecondary = '';
+    } else {
+      heroBigLine = '$_allottedCount of ${displayAccounts.length} allotted';
+      heroSecondary = _heroBreakdownText();
+    }
+
+    final excludedAccounts = allAccounts
+        .where((a) => !eligibleIds.contains(a.id))
+        .toList();
+    final String dropdownSummary;
+    final bool dropdownSummaryIsWarning;
+    if (excludedAccounts.isEmpty) {
+      dropdownSummary = selectedCount == allAccounts.length
+          ? 'All accounts are included'
+          : selectedCount == 0
+          ? 'No accounts selected'
+          : 'Tap to choose accounts';
+      dropdownSummaryIsWarning = false;
+    } else if (excludedAccounts.length == 1) {
+      final excluded = excludedAccounts.first;
+      final reason =
+          (_accountProblem(excluded, eligibleIds) ?? 'unavailable')
+              .toLowerCase();
+      dropdownSummary = '${excluded.name} is left out, $reason';
+      dropdownSummaryIsWarning = true;
+    } else {
+      dropdownSummary = '${excludedAccounts.length} accounts are left out';
+      dropdownSummaryIsWarning = true;
+    }
+
+    final accountPicks = allAccounts.map((a) {
+      final problem = _accountProblem(a, eligibleIds);
+      return AccountPick(
+        id: a.id,
+        name: a.name,
+        selected: problem == null && _selectedAccountIds.contains(a.id),
+        problem: problem,
+        note: problem == null && a.passwordExpired ? 'Password expired' : null,
+      );
+    }).toList();
+
+    String? activeCheckingId;
+    if (_checking) {
+      for (final a in displayAccounts) {
+        if (!_results.containsKey(a.id)) {
+          activeCheckingId = a.id;
+          break;
+        }
+      }
+    }
 
     return Column(
       children: [
-        if (_checking)
-          _ProgressBar(done: _doneCount, total: selectedCount),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                _buildSavedAccountsTitle(context),
+                const SizedBox(height: 14),
                 if (_tier1Error != null) ...[
                   NoticeBanner(
                     icon: Icons.cloud_off_rounded,
@@ -768,452 +999,307 @@ class _BulkResultScreenState extends State<BulkResultScreen>
                   ),
                   const SizedBox(height: 14),
                 ],
-                if (eligible.length < _accounts.length) ...[
-                  const NoticeBanner(
-                    icon: Icons.verified_user_outlined,
-                    message:
-                        'Only verified, credentialed MeroShare accounts are '
-                        'included. Add or verify the rest in the Accounts tab.',
-                  ),
-                  const SizedBox(height: 14),
-                ],
-                const SectionHeader(title: 'Result Issue'),
-                const SizedBox(height: 10),
-                ..._resultIpos.asMap().entries.map(
-                  (entry) => Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: _IpoResultSelector(
-                      ipo: entry.value,
-                      selected: _selectedIpo?.id == entry.value.id,
-                      isLatest: entry.key == 0,
-                      onTap: _checking
-                          ? null
-                          : () {
-                              HapticFeedback.selectionClick();
-                              setState(() {
-                                _selectedIpo = entry.value;
-                                _results.clear();
-                                _doneCount = 0;
-                              });
-                            },
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SectionHeader(
-                  title: 'Saved Accounts',
-                  trailing: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _checking ? null : _toggleAll,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 2,
-                        vertical: 2,
-                      ),
-                      child: Text(
-                        allSelected ? 'Deselect All' : 'Select All',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: _checking
-                              ? context.appInkLight
-                              : context.appAccent,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _ResultTable(
-                  accounts: eligible,
-                  selected: _selectedAccountIds,
-                  results: _results,
+                _ResultHeroCard(
+                  companyName: selectedIpo.companyName,
+                  hasMultipleIssues: _resultIpos.length > 1,
                   checking: _checking,
-                  onToggle: _checking ? null : _toggleAccount,
+                  onSelectIssue: !_checking && _resultIpos.length > 1
+                      ? _openIssuePicker
+                      : null,
+                  bigLine: heroBigLine,
+                  secondaryText: heroSecondary,
+                  segmentAccounts: displayAccounts,
+                  results: _results,
                 ),
-                if (_results.isNotEmpty) ...[
-                  const SizedBox(height: 18),
-                  _ResultSummaryCard(
-                    allotted: _allottedCount,
-                    notAllotted: _notAllottedCount,
-                    pendingResults: _pendingResultCount,
-                    notApplied: _notAppliedCount,
-                    errors: _errorCount,
+                if (!_checking && _results.isNotEmpty && _allottedCount > 0) ...[
+                  const SizedBox(height: 12),
+                  _AllottedPortfolioCard(
                     totalShares: _totalShares,
                     pendingPortfolioCount: _pendingPortfolioCount,
                     adding: _adding,
                     onAddToPortfolio: _addAllottedToPortfolio,
                   ),
                 ],
+                const SizedBox(height: 18),
+                if (isBeforeChecking) ...[
+                  AccountsDropdownCard(
+                    selectedCount: selectedCount,
+                    totalCount: allAccounts.length,
+                    summary: dropdownSummary,
+                    summaryIsWarning: dropdownSummaryIsWarning,
+                    expanded: _accountsExpanded,
+                    onToggleExpanded: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _accountsExpanded = !_accountsExpanded);
+                    },
+                    selectAllLabel: allSelected ? 'Deselect all' : 'Select all',
+                    onSelectAll: _toggleAll,
+                    picks: accountPicks,
+                    onToggleAccount: _toggleAccount,
+                  ),
+                ] else ...[
+                  SectionHeader(
+                    title: 'Accounts',
+                    trailing: _checking
+                        ? null
+                        : TextButton(
+                            onPressed: canCheck ? _checkResults : null,
+                            style: TextButton.styleFrom(
+                              foregroundColor: context.appAccent,
+                              minimumSize: const Size(44, 44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text('Check again'),
+                                const SizedBox(width: 4),
+                                Icon(
+                                  Icons.refresh_rounded,
+                                  size: 16,
+                                  color: canCheck
+                                      ? context.appAccent
+                                      : context.appInkLight,
+                                ),
+                              ],
+                            ),
+                          ),
+                  ),
+                  const SizedBox(height: 8),
+                  SurfaceCard(
+                    radius: 18,
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < displayAccounts.length; i++) ...[
+                          if (i > 0)
+                            Divider(
+                              height: 1,
+                              thickness: 1,
+                              indent: 16,
+                              endIndent: 16,
+                              color: context.appBorder,
+                            ),
+                          _CheckedAccountRow(
+                            account: displayAccounts[i],
+                            result: _results[displayAccounts[i].id],
+                            isCheckingNow:
+                                _checking &&
+                                displayAccounts[i].id == activeCheckingId,
+                            isWaiting:
+                                _checking &&
+                                !_results.containsKey(displayAccounts[i].id) &&
+                                displayAccounts[i].id != activeCheckingId,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (!_checking) ...[
+                    const SizedBox(height: 8),
+                    Center(
+                      child: TextButton(
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          setState(() {
+                            _results.clear();
+                            _doneCount = 0;
+                            _accountsExpanded = true;
+                          });
+                        },
+                        child: const Text('Change accounts'),
+                      ),
+                    ),
+                  ],
+                ],
+                const SizedBox(height: 14),
+                SoftButton(
+                  label: 'Check another BOID',
+                  onPressed: () => _onTabChanged(1),
+                ),
               ],
             ),
           ),
         ),
-        BottomActionBar(
-          child: SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: canCheck ? _checkResults : null,
-              style: ElevatedButton.styleFrom(
-                minimumSize: const Size.fromHeight(48),
-                disabledBackgroundColor: context.appSurfaceAlt,
-                disabledForegroundColor: context.appInkLight,
+        if (isBeforeChecking)
+          BottomActionBar(
+            child: SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: canCheck ? _checkResults : null,
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(50),
+                  disabledBackgroundColor: context.appSurfaceAlt,
+                  disabledForegroundColor: context.appInkLight,
+                ),
+                child: Text(
+                  selectedCount == 0
+                      ? 'Select accounts'
+                      : 'Check $selectedCount '
+                            'account${selectedCount == 1 ? '' : 's'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-              child: _checking
-                  ? Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        AppSpinner(size: 16, color: context.appInkMuted),
-                        const SizedBox(width: 10),
-                        const Text('Checking...'),
-                      ],
-                    )
-                  : Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.fact_check_outlined,
-                          size: 18,
-                          color: canCheck
-                              ? Colors.white
-                              : context.appInkLight,
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            selectedCount == 0
-                                ? 'Select accounts'
-                                : 'Check Results  ·  $selectedCount '
-                                      'account${selectedCount == 1 ? '' : 's'}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
             ),
           ),
-        ),
       ],
     );
   }
 }
 
-// ── Result table ─────────────────────────────────────────────────────────────
+// ── Result hero card ──────────────────────────────────────────────────────────
 
-class _ResultTable extends StatelessWidget {
-  final List<Account> accounts;
-  final Set<String> selected;
-  final Map<String, IpoResult> results;
+class _ResultHeroCard extends StatelessWidget {
+  final String companyName;
+  final bool hasMultipleIssues;
   final bool checking;
-  final void Function(String)? onToggle;
+  final VoidCallback? onSelectIssue;
+  final String bigLine;
+  final String secondaryText;
+  final List<Account> segmentAccounts;
+  final Map<String, IpoResult> results;
 
-  const _ResultTable({
-    required this.accounts,
-    required this.selected,
-    required this.results,
+  const _ResultHeroCard({
+    required this.companyName,
+    required this.hasMultipleIssues,
     required this.checking,
-    required this.onToggle,
+    required this.onSelectIssue,
+    required this.bigLine,
+    required this.secondaryText,
+    required this.segmentAccounts,
+    required this.results,
   });
+
+  Color _segmentColor(BuildContext context, IpoResult? result) {
+    if (result == null) return context.appHeroInk.withValues(alpha: 0.15);
+    if (result.isAllotted) return context.appLime;
+    if (result.hasError) return context.appHeroAmber;
+    if (result.isPending) return context.appHeroInk.withValues(alpha: 0.60);
+    return context.appHeroInk.withValues(alpha: 0.35);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: context.appSurface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: context.appBorder),
-      ),
+    final gap = segmentAccounts.length > 30 ? 1.0 : 3.0;
+    final barSemantics = secondaryText.isNotEmpty
+        ? '$bigLine, $secondaryText'
+        : bigLine;
+
+    return HeroCard(
+      radius: 18,
+      padding: const EdgeInsets.all(16),
+      onTap: onSelectIssue,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: context.appSurfaceAlt,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(13),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  companyName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: context.appHeroMuted,
+                  ),
+                ),
               ),
-            ),
-            child: Row(
+              if (hasMultipleIssues) ...[
+                const SizedBox(width: 8),
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 20,
+                  color: checking
+                      ? context.appHeroMuted.withValues(alpha: 0.45)
+                      : context.appHeroMuted,
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.end,
+              spacing: 10,
+              runSpacing: 4,
               children: [
-                const SizedBox(width: 28),
-                Expanded(
-                  flex: 3,
-                  child: Text(
-                    'APPLICANT',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
-                      color: context.appInkMuted,
-                    ),
+                Text(
+                  bigLine,
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                    height: 1.2,
+                    color: context.appHeroInk,
                   ),
                 ),
-                Expanded(
-                  flex: 2,
-                  child: Text(
-                    'BOID',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
-                      color: context.appInkMuted,
+                if (secondaryText.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      secondaryText,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.3,
+                        color: context.appHeroMuted,
+                      ),
                     ),
                   ),
-                ),
-                SizedBox(
-                  width: 112,
-                  child: Text(
-                    'RESULT',
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
-                      color: context.appInkMuted,
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
-          ...accounts.asMap().entries.map((e) {
-            final a = e.value;
-            final isSelected = selected.contains(a.id);
-            final result = results[a.id];
-            final isChecking =
-                checking &&
-                !results.containsKey(a.id) &&
-                selected.contains(a.id);
-            return Column(
-              children: [
-                const FlatDivider(),
-                _ResultRow(
-                  account: a,
-                  selected: isSelected,
-                  result: result,
-                  checking: isChecking,
-                  onTap: onToggle != null ? () => onToggle!(a.id) : null,
-                ),
-              ],
-            );
-          }),
+          if (segmentAccounts.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Semantics(
+              label: barSemantics,
+              excludeSemantics: true,
+              child: Row(
+                children: [
+                  for (var i = 0; i < segmentAccounts.length; i++) ...[
+                    if (i > 0) SizedBox(width: gap),
+                    Expanded(
+                      child: Container(
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: _segmentColor(
+                            context,
+                            results[segmentAccounts[i].id],
+                          ),
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
 
-class _ResultRow extends StatelessWidget {
-  final Account account;
-  final bool selected;
-  final IpoResult? result;
-  final bool checking;
-  final VoidCallback? onTap;
+// ── Allotted portfolio card ───────────────────────────────────────────────────
 
-  const _ResultRow({
-    required this.account,
-    required this.selected,
-    this.result,
-    required this.checking,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final rowBg = result != null && result!.isAllotted
-        ? context.appSuccess.withValues(alpha: 0.04)
-        : Colors.transparent;
-
-    Widget statusWidget;
-    if (checking) {
-      statusWidget = const AppSpinner(size: 14);
-    } else if (result == null) {
-      statusWidget = Text(
-        '—',
-        style: TextStyle(color: context.appInkLight, fontSize: 13),
-      );
-    } else {
-      statusWidget = _ResultBadge(result: result!);
-    }
-
-    final errorMessage =
-        result != null && (result!.message?.trim().isNotEmpty ?? false)
-            ? result!.message!.trim()
-            : null;
-
-    return Material(
-      color: rowBg,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    width: 18,
-                    height: 18,
-                    decoration: BoxDecoration(
-                      color: selected ? context.appAccent : Colors.transparent,
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(
-                        color: selected
-                            ? context.appAccent
-                            : context.appBorder,
-                        width: 1.5,
-                      ),
-                    ),
-                    child: selected
-                        ? const Icon(Icons.check, size: 11, color: Colors.white)
-                        : null,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      account.name,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: context.appInk,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  Expanded(
-                    flex: 2,
-                    child: Text(
-                      account.maskedBoid,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: context.appInkMuted,
-                        fontFamily: 'monospace',
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  SizedBox(
-                    width: 112,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerRight,
-                        child: statusWidget,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (errorMessage != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 28, top: 6),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        result!.hasError
-                            ? Icons.error_outline_rounded
-                            : Icons.info_outline_rounded,
-                        size: 13,
-                        color: result!.hasError
-                            ? context.appError
-                            : context.appInkMuted,
-                      ),
-                      const SizedBox(width: 5),
-                      Expanded(
-                        child: Text(
-                          errorMessage,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            height: 1.3,
-                            color: result!.hasError
-                                ? context.appError
-                                : context.appInkMuted,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ResultBadge extends StatelessWidget {
-  final IpoResult result;
-  const _ResultBadge({required this.result});
-
-  @override
-  Widget build(BuildContext context) {
-    if (result.hasError) {
-      return const StatusBadge(
-        label: 'Error',
-        type: StatusType.error,
-        icon: Icons.error_outline_rounded,
-      );
-    }
-    if (result.notApplied) {
-      return const StatusBadge(
-        label: 'Not applied',
-        type: StatusType.neutral,
-        icon: Icons.remove_circle_outline_rounded,
-      );
-    }
-    if (result.isAllotted) {
-      final shares = result.allottedShares ?? 0;
-      return StatusBadge(
-        label: shares > 0 ? '$shares shares' : 'Allotted',
-        type: StatusType.success,
-        icon: Icons.check_circle_rounded,
-      );
-    }
-    if (result.isPending) {
-      return const StatusBadge(
-        label: 'Pending',
-        type: StatusType.neutral,
-        icon: Icons.schedule_rounded,
-      );
-    }
-    return const StatusBadge(
-      label: 'Not allotted',
-      type: StatusType.neutral,
-    );
-  }
-}
-
-// ── Summary card ─────────────────────────────────────────────────────────────
-
-class _ResultSummaryCard extends StatelessWidget {
-  final int allotted;
-  final int notAllotted;
-  final int pendingResults;
-  final int notApplied;
-  final int errors;
+class _AllottedPortfolioCard extends StatelessWidget {
   final int totalShares;
   final int pendingPortfolioCount;
   final bool adding;
   final VoidCallback onAddToPortfolio;
 
-  const _ResultSummaryCard({
-    required this.allotted,
-    required this.notAllotted,
-    required this.pendingResults,
-    required this.notApplied,
-    required this.errors,
+  const _AllottedPortfolioCard({
     required this.totalShares,
     required this.pendingPortfolioCount,
     required this.adding,
@@ -1224,109 +1310,75 @@ class _ResultSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final canAdd = pendingPortfolioCount > 0 && !adding;
     return SurfaceCard(
-      padding: const EdgeInsets.all(16),
+      radius: 18,
+      padding: const EdgeInsets.all(14),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Icon(Icons.insights_rounded, size: 18, color: context.appAccent),
-              const SizedBox(width: 8),
-              Text(
-                'Result Summary',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: context.appInk,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: _ResultStat(
-                  label: 'Allotted',
-                  value: '$allotted',
+          if (totalShares > 0) ...[
+            Row(
+              children: [
+                Icon(
+                  Icons.inventory_2_outlined,
+                  size: 16,
                   color: context.appSuccess,
                 ),
-              ),
-              Expanded(
-                child: _ResultStat(
-                  label: 'Not allotted',
-                  value: '$notAllotted',
-                  color: context.appInkMuted,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '$totalShares total '
+                    '${totalShares == 1 ? 'share' : 'shares'} allotted',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: context.appInk,
+                    ),
+                  ),
                 ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: canAdd ? onAddToPortfolio : null,
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size.fromHeight(48),
+                disabledBackgroundColor: context.appSurfaceAlt,
+                disabledForegroundColor: context.appInkMuted,
               ),
-              Expanded(
-                child: _ResultStat(
-                  label: 'Shares',
-                  value: '$totalShares',
-                  color: context.appAccent,
-                ),
+              icon: adding
+                  ? AppSpinner(size: 16, color: context.appInkMuted)
+                  : Icon(
+                      pendingPortfolioCount > 0
+                          ? Icons.playlist_add_check_rounded
+                          : Icons.check_circle_outline_rounded,
+                      size: 18,
+                    ),
+              label: Text(
+                pendingPortfolioCount > 0
+                    ? 'Add $pendingPortfolioCount allotted to Portfolio'
+                    : 'Allotted trades already in Portfolio',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
-              Expanded(
-                child: _ResultStat(
-                  label: 'Errors',
-                  value: '$errors',
-                  color: errors > 0 ? context.appError : context.appInkMuted,
-                ),
-              ),
-            ],
+            ),
           ),
-          if (pendingResults > 0) ...[
-            const SizedBox(height: 10),
+          if (pendingPortfolioCount == 0) ...[
+            const SizedBox(height: 6),
             Text(
-              '$pendingResults account${pendingResults == 1 ? ' has' : 's have'} '
-              'no result yet.',
-              style: TextStyle(fontSize: 12, color: context.appInkMuted),
-            ),
-          ],
-          if (notApplied > 0) ...[
-            const SizedBox(height: 10),
-            Text(
-              '$notApplied account${notApplied == 1 ? '' : 's'} had no '
-              'application for this issue.',
-              style: TextStyle(fontSize: 12, color: context.appInkMuted),
-            ),
-          ],
-          if (allotted > 0) ...[
-            const SizedBox(height: 14),
-            const FlatDivider(),
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: canAdd ? onAddToPortfolio : null,
-                style: ElevatedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  disabledBackgroundColor: context.appSurfaceAlt,
-                  disabledForegroundColor: context.appInkMuted,
-                ),
-                icon: adding
-                    ? AppSpinner(size: 16, color: context.appInkMuted)
-                    : Icon(
-                        pendingPortfolioCount > 0
-                            ? Icons.playlist_add_check_rounded
-                            : Icons.check_circle_outline_rounded,
-                        size: 18,
-                      ),
-                label: Text(
-                  pendingPortfolioCount > 0
-                      ? 'Add $pendingPortfolioCount allotted to Portfolio'
-                      : 'Allotted trades already in Portfolio',
-                ),
+              'Existing entries in Portfolio are kept as-is to avoid '
+              'duplicates.',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.35,
+                color: context.appInkMuted,
               ),
             ),
-            if (pendingPortfolioCount == 0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Existing entries in Portfolio are kept as-is to avoid '
-                'duplicates.',
-                style: TextStyle(fontSize: 11.5, color: context.appInkMuted),
-              ),
-            ],
           ],
         ],
       ),
@@ -1334,10 +1386,330 @@ class _ResultSummaryCard extends StatelessWidget {
   }
 }
 
+// ── Compact checked account row ───────────────────────────────────────────────
+
+String _shortMaskedBoid(Account account) {
+  final raw = account.boid.trim().isNotEmpty ? account.boid : account.demat;
+  final digits = raw.replaceAll(RegExp(r'\D'), '');
+  if (digits.length >= 3) {
+    return '••• ${digits.substring(digits.length - 3)}';
+  }
+  return '•••';
+}
+
+class _CheckedAccountRow extends StatelessWidget {
+  final Account account;
+  final IpoResult? result;
+  final bool isCheckingNow;
+  final bool isWaiting;
+
+  const _CheckedAccountRow({
+    required this.account,
+    required this.result,
+    required this.isCheckingNow,
+    required this.isWaiting,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget trailing;
+    if (result != null) {
+      trailing = _ResultBadge(result: result!, account: account);
+    } else if (isCheckingNow) {
+      trailing = const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 6),
+        child: AppSpinner(size: 16),
+      );
+    } else if (isWaiting) {
+      trailing = const StatusBadge(label: 'Waiting', type: StatusType.neutral);
+    } else {
+      trailing = Text(
+        '—',
+        style: TextStyle(fontSize: 13, color: context.appInkLight),
+      );
+    }
+
+    final message =
+        result != null && (result!.message?.trim().isNotEmpty ?? false)
+        ? result!.message!.trim()
+        : null;
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    account.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: context.appInk,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  _shortMaskedBoid(account),
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.appInkMuted,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 132),
+                  child: trailing,
+                ),
+              ],
+            ),
+            if (message != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                message,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.35,
+                  color: result!.hasError
+                      ? context.appError
+                      : context.appInkMuted,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ResultBadge extends StatelessWidget {
+  final IpoResult result;
+  final Account account;
+
+  const _ResultBadge({required this.result, required this.account});
+
+  @override
+  Widget build(BuildContext context) {
+    if (result.hasError) {
+      final msgLower = (result.message ?? '').toLowerCase();
+      final isPasswordIssue =
+          account.passwordExpired || msgLower.contains('password');
+      if (isPasswordIssue) {
+        return const StatusBadge(
+          label: 'Fix password',
+          type: StatusType.warning,
+        );
+      }
+      return const StatusBadge(
+        label: 'Failed',
+        type: StatusType.error,
+      );
+    }
+    if (result.notApplied) {
+      return const StatusBadge(
+        label: 'Not applied',
+        type: StatusType.neutral,
+      );
+    }
+    if (result.isAllotted) {
+      final shares = result.allottedShares ?? 0;
+      return StatusBadge(
+        label: shares > 0
+            ? '$shares ${shares == 1 ? 'unit' : 'units'}'
+            : 'Allotted',
+        type: StatusType.success,
+      );
+    }
+    if (result.isPending) {
+      return const StatusBadge(
+        label: 'Pending',
+        type: StatusType.neutral,
+      );
+    }
+    return const StatusBadge(
+      label: 'Not allotted',
+      type: StatusType.neutral,
+    );
+  }
+}
+
+// ── Choose a result sheet ─────────────────────────────────────────────────────
+
+class _ChooseResultSheet extends StatelessWidget {
+  final List<Ipo> ipos;
+  final String? selectedId;
+
+  const _ChooseResultSheet({
+    required this.ipos,
+    required this.selectedId,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    return Container(
+      margin: const EdgeInsets.only(top: 72),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+      ),
+      decoration: BoxDecoration(
+        color: context.appSurface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const BottomSheetHandle(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 10, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Choose a result',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: context.appInk,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.of(context).pop(),
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
+                  icon: Icon(
+                    Icons.close_rounded,
+                    size: 20,
+                    color: context.appInkMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const FlatDivider(),
+          Flexible(
+            child: ListView.separated(
+              shrinkWrap: true,
+              padding: EdgeInsets.fromLTRB(20, 12, 20, 16 + bottom),
+              itemCount: ipos.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
+                final ipo = ipos[index];
+                final isSelected = ipo.id == selectedId;
+                final isLatest = index == 0;
+                final typeLabel = issueTypeLabel(ipo.type);
+                final closedText = ipo.datesConfirmed
+                    ? 'Closed ${_resultDateFmt.format(ipo.closeDate)}'
+                    : '';
+                final subtitle = closedText.isNotEmpty
+                    ? (typeLabel.isNotEmpty
+                          ? '$typeLabel • $closedText'
+                          : closedText)
+                    : typeLabel;
+                return SurfaceCard(
+                  radius: 16,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  borderColor: isSelected
+                      ? context.appSelected
+                      : context.appBorder,
+                  onTap: () => Navigator.of(context).pop(ipo),
+                  child: Row(
+                    children: [
+                      SymbolTile(
+                        text: issueSymbol(ipo.symbol, ipo.companyName),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    ipo.companyName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: context.appInk,
+                                    ),
+                                  ),
+                                ),
+                                if (isLatest) ...[
+                                  const SizedBox(width: 6),
+                                  const StatusBadge(
+                                    label: 'Latest',
+                                    type: StatusType.success,
+                                  ),
+                                ],
+                              ],
+                            ),
+                            if (subtitle.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: context.appInkMuted,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (isSelected) ...[
+                        const SizedBox(width: 8),
+                        Icon(
+                          Icons.check_rounded,
+                          size: 20,
+                          color: context.appAccent,
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Result stat ───────────────────────────────────────────────────────────────
+
 class _ResultStat extends StatelessWidget {
   final String label;
   final String value;
   final Color color;
+
   const _ResultStat({
     required this.label,
     required this.value,
@@ -1346,23 +1718,26 @@ class _ResultStat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
     children: [
-      Text(
-        value,
-        style: TextStyle(
-          fontSize: 21,
-          fontWeight: FontWeight.w800,
-          color: color,
-          height: 1,
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          value,
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            color: color,
+            height: 1.05,
+          ),
         ),
       ),
-      const SizedBox(height: 5),
+      const SizedBox(height: 4),
       Text(
         label,
         textAlign: TextAlign.center,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 11, color: context.appInkMuted),
+        maxLines: 2,
+        style: TextStyle(fontSize: 11.5, color: context.appInkMuted),
       ),
     ],
   );
@@ -1404,32 +1779,31 @@ class _ResultPopup extends StatelessWidget {
     final hasAllotted = allotted > 0;
     final allErrors = results.isNotEmpty && errors == results.length;
     final hasPending = pendingResults > 0;
-    final allNotApplied =
-        results.isNotEmpty && notApplied == results.length;
-    final bottom = MediaQuery.of(context).padding.bottom;
+    final allNotApplied = results.isNotEmpty && notApplied == results.length;
+    final bottom = MediaQuery.paddingOf(context).bottom;
     final headerBg = hasAllotted
         ? context.appSuccessLight
         : allErrors
-            ? context.appErrorLight
-            : context.appSurfaceAlt;
+        ? context.appErrorLight
+        : context.appSurfaceAlt;
     final headerFg = hasAllotted
         ? context.appSuccess
         : allErrors
-            ? context.appError
-            : context.appInk;
+        ? context.appError
+        : context.appInk;
     final title = hasAllotted
         ? 'Congratulations!'
         : allErrors
-            ? 'Could not check results'
-            : hasPending
-                ? (notAllotted == 0
-                    ? 'Result not out yet'
-                    : 'Some results are pending')
-                : allNotApplied
-                    ? 'No applications found'
-                    : notAllotted == 0
-                        ? 'No result found'
-                        : 'No allotment this time';
+        ? 'Could not check results'
+        : hasPending
+        ? (notAllotted == 0
+              ? 'Result not out yet'
+              : 'Some results are pending')
+        : allNotApplied
+        ? 'No applications found'
+        : notAllotted == 0
+        ? 'No result found'
+        : 'No allotment this time';
 
     final statWidgets = <Widget>[
       _ResultStat(
@@ -1441,6 +1815,11 @@ class _ResultPopup extends StatelessWidget {
         label: 'Not allotted',
         value: '$notAllotted',
         color: context.appInkMuted,
+      ),
+      _ResultStat(
+        label: 'Shares',
+        value: '$totalShares',
+        color: context.appAccent,
       ),
       if (pendingResults > 0)
         _ResultStat(
@@ -1454,18 +1833,17 @@ class _ResultPopup extends StatelessWidget {
           value: '$notApplied',
           color: context.appWarning,
         ),
-      if (totalShares > 0)
-        _ResultStat(
-          label: 'Shares',
-          value: '$totalShares',
-          color: context.appAccent,
-        ),
       if (errors > 0)
         _ResultStat(
           label: 'Errors',
           value: '$errors',
           color: context.appError,
         ),
+    ];
+
+    final statRows = <List<Widget>>[
+      for (var i = 0; i < statWidgets.length; i += 3)
+        statWidgets.sublist(i, min(i + 3, statWidgets.length)),
     ];
 
     final rows = <Widget>[];
@@ -1477,62 +1855,61 @@ class _ResultPopup extends StatelessWidget {
           ? result.message!.trim()
           : null;
       rows.add(
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  AppAvatar(name: account.name, size: 32),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          account.name,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: context.appInk,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        account.name,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: context.appInk,
                         ),
-                        const SizedBox(height: 1),
-                        Text(
-                          account.maskedBoid,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: context.appInkMuted,
-                            fontFamily: 'monospace',
-                          ),
-                        ),
-                      ],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  _ResultBadge(result: result),
-                ],
-              ),
-              if (errorMessage != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 42, top: 6),
-                  child: Text(
-                    errorMessage,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      height: 1.3,
-                      color: result.hasError
-                          ? context.appError
-                          : context.appInkMuted,
+                    const SizedBox(width: 8),
+                    Text(
+                      _shortMaskedBoid(account),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.appInkMuted,
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 10),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 132),
+                      child: _ResultBadge(result: result, account: account),
+                    ),
+                  ],
                 ),
-            ],
+                if (errorMessage != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      errorMessage,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.35,
+                        color: result.hasError
+                            ? context.appError
+                            : context.appInkMuted,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       );
@@ -1545,7 +1922,7 @@ class _ResultPopup extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         color: context.appSurface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1560,26 +1937,31 @@ class _ResultPopup extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
                     child: Column(
                       children: [
-                        if (hasAllotted)
-                          const Text(
-                            '🎉',
-                            style: TextStyle(fontSize: 40),
-                          )
-                        else
-                          Icon(
-                            allErrors
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: headerBg,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            hasAllotted
+                                ? Icons.check_circle_outline_rounded
+                                : allErrors
                                 ? Icons.cloud_off_rounded
                                 : Icons.fact_check_outlined,
-                            size: 38,
+                            size: 24,
                             color: headerFg,
                           ),
-                        const SizedBox(height: 8),
+                        ),
+                        const SizedBox(height: 10),
                         Text(
                           title,
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 20,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w600,
                             color: headerFg,
                           ),
                         ),
@@ -1591,15 +1973,15 @@ class _ResultPopup extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 13,
-                            height: 1.3,
-                            color: headerFg,
+                            height: 1.35,
+                            color: context.appInkMuted,
                           ),
                         ),
                       ],
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
@@ -1607,18 +1989,38 @@ class _ResultPopup extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: headerBg,
-                        borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: context.appBorder),
                       ),
-                      child: Row(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          for (var i = 0; i < statWidgets.length; i++) ...[
-                            if (i > 0)
-                              Container(
-                                width: 1,
-                                height: 34,
-                                color: context.appBorder,
-                              ),
-                            Expanded(child: statWidgets[i]),
+                          for (var r = 0; r < statRows.length; r++) ...[
+                            if (r > 0) const SizedBox(height: 12),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                for (var i = 0; i < statRows[r].length; i++) ...[
+                                  if (i > 0)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Container(
+                                        width: 1,
+                                        height: 32,
+                                        color: context.appBorder,
+                                      ),
+                                    ),
+                                  Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                      ),
+                                      child: statRows[r][i],
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ],
                         ],
                       ),
@@ -1626,12 +2028,12 @@ class _ResultPopup extends StatelessWidget {
                   ),
                   if (rows.isNotEmpty)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         decoration: BoxDecoration(
-                          color: context.appSurfaceAlt,
-                          borderRadius: BorderRadius.circular(14),
+                          color: context.appSurface,
+                          borderRadius: BorderRadius.circular(18),
                           border: Border.all(color: context.appBorder),
                         ),
                         child: Column(children: rows),
@@ -1642,11 +2044,11 @@ class _ResultPopup extends StatelessWidget {
             ),
           ),
           Container(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + bottom),
+            padding: EdgeInsets.fromLTRB(20, 12, 20, 12 + bottom),
             decoration: BoxDecoration(
               color: context.appSurface,
               border: Border(
-                top: BorderSide(color: context.appBorder, width: 0.7),
+                top: BorderSide(color: context.appBorder),
               ),
             ),
             child: Column(
@@ -1676,6 +2078,8 @@ class _ResultPopup extends StatelessWidget {
                         pendingPortfolioCount > 0
                             ? 'Add $pendingPortfolioCount allotted to Portfolio'
                             : 'Already in Portfolio',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ),
@@ -1696,166 +2100,6 @@ class _ResultPopup extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-// ── Issue selector ───────────────────────────────────────────────────────────
-
-class _IpoResultSelector extends StatelessWidget {
-  final Ipo ipo;
-  final bool selected;
-  final bool isLatest;
-  final VoidCallback? onTap;
-
-  const _IpoResultSelector({
-    required this.ipo,
-    required this.selected,
-    required this.isLatest,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final fmt = _resultDateFmt;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.all(13),
-        decoration: BoxDecoration(
-          color: selected ? context.appAccentLight : context.appSurface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: selected ? context.appAccent : context.appBorder,
-            width: selected ? 1.5 : 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              width: 18,
-              height: 18,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: selected ? context.appAccent : context.appBorder,
-                  width: 1.5,
-                ),
-                color: selected ? context.appAccent : Colors.transparent,
-              ),
-              child: selected
-                  ? const Icon(Icons.check, size: 11, color: Colors.white)
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          ipo.companyName,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: selected
-                                ? context.appAccent
-                                : context.appInk,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (isLatest) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: context.appSuccess,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: const Text(
-                            'LATEST',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${ipo.symbol} · Closed ${fmt.format(ipo.closeDate)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: selected
-                          ? context.appAccent
-                          : context.appInkMuted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            TagChip(
-              label: ipo.type,
-              color: selected ? context.appAccent : context.appInkMuted,
-              bgColor: selected
-                  ? context.appAccent.withValues(alpha: 0.15)
-                  : context.appSurfaceAlt,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ── Progress bar ─────────────────────────────────────────────────────────────
-
-class _ProgressBar extends StatelessWidget {
-  final int done;
-  final int total;
-  const _ProgressBar({required this.done, required this.total});
-
-  @override
-  Widget build(BuildContext context) {
-    final pct = total == 0 ? 0.0 : done / total;
-    return Column(
-      children: [
-        LinearProgressIndicator(
-          value: pct,
-          backgroundColor: context.appBorder,
-          color: context.appAccent,
-          minHeight: 2,
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
-            children: [
-              const AppSpinner(size: 12),
-              const SizedBox(width: 8),
-              Text(
-                'Checking $done of $total...',
-                style: TextStyle(fontSize: 12, color: context.appInkMuted),
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 }

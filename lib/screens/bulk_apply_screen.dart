@@ -11,11 +11,17 @@ import '../services/apply_queue.dart';
 import '../services/ipo_api_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_header.dart';
 import '../widgets/shared_widgets.dart';
 
 final NumberFormat _moneyFormat = NumberFormat('#,##0');
+final DateFormat _shortDateFormat = DateFormat('d MMM');
 
-String _money(num value) => 'Rs. ${_moneyFormat.format(value)}';
+String _money(num value) {
+  final neg = value < 0;
+  final formatted = _moneyFormat.format(value.abs());
+  return '${neg ? '-' : ''}Rs $formatted';
+}
 
 class _AccountIssue {
   final String label;
@@ -114,6 +120,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
   bool _paused = false;
   bool _pauseRequested = false;
   bool _cancelRequested = false;
+  bool _accountsExpanded = false;
 
   Map<String, ApplyResult> _results = {};
   String? _fetchError;
@@ -221,6 +228,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
         _paused = false;
         _pauseRequested = false;
         _cancelRequested = false;
+        _accountsExpanded = false;
       });
       return;
     }
@@ -286,6 +294,15 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
         .clamp(minimum, 1000000)
         .toInt();
     if (next == current) return;
+    HapticFeedback.selectionClick();
+    setState(() => _kittaByIpoId[ipo.id] = next);
+  }
+
+  void _setGlobalKitta(Ipo ipo, int target) {
+    if (_applying || _paused) return;
+    final minimum = _defaultKitta(ipo);
+    final next = target.clamp(minimum, 1000000).toInt();
+    if (next == _globalKitta(ipo)) return;
     HapticFeedback.selectionClick();
     setState(() => _kittaByIpoId[ipo.id] = next);
   }
@@ -604,6 +621,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       _paused = false;
       _pauseRequested = false;
       _cancelRequested = false;
+      _accountsExpanded = false;
       _activeAccountId = null;
       _progressDone = _results.length;
       _progressTotal = _results.length + accounts.length;
@@ -763,12 +781,30 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Stop applying?'),
+        backgroundColor: dialogContext.appSurface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: dialogContext.appBorder),
+        ),
+        title: Text(
+          'Stop applying?',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+            color: dialogContext.appInk,
+          ),
+        ),
         content: Text(
           _applying
               ? 'The current account will finish, then the remaining accounts '
                     'will be skipped. Completed results are kept.'
               : 'The remaining accounts will be skipped. Completed results are kept.',
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.45,
+            color: dialogContext.appInkMuted,
+          ),
         ),
         actions: [
           TextButton(
@@ -777,7 +813,9 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            style: TextButton.styleFrom(foregroundColor: context.appError),
+            style: TextButton.styleFrom(
+              foregroundColor: dialogContext.appError,
+            ),
             child: const Text('Stop'),
           ),
         ],
@@ -989,15 +1027,170 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
 
   bool get _applyBlocking => _applying || _paused;
 
+  Future<void> _showIpoPickerSheet() async {
+    if (_applyBlocking || _ipos.length <= 1) return;
+    final picked = await showModalBottomSheet<Ipo>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _IpoPickerSheet(
+        ipos: _ipos,
+        selectedId: _selectedIpo?.id,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    _selectIpo(picked);
+  }
+
+  Future<void> _showAccountUnitsPicker(
+    Ipo ipo,
+    List<Account> selectedAccounts,
+  ) async {
+    if (_applyBlocking || selectedAccounts.isEmpty) return;
+    final picked = await showModalBottomSheet<Account>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _AccountUnitsPickerSheet(
+        ipo: ipo,
+        accounts: selectedAccounts,
+        kittaFor: (account) => _effectiveKitta(account, ipo),
+        hasOverride: (account) => _hasKittaOverride(account, ipo),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await _editAccountKitta(picked, ipo);
+  }
+
+  ({String text, bool isWarning}) _accountsSummary(List<Account> accounts) {
+    final withProblem = <({Account account, String reason})>[];
+    final byChoice = <Account>[];
+
+    for (final account in accounts) {
+      final issue = _accountIssueFor(account);
+      if (issue != null) {
+        withProblem.add((
+          account: account,
+          reason: _formatIssueReason(issue.label),
+        ));
+      } else if (!_selectedAccounts.contains(account.id)) {
+        byChoice.add(account);
+      }
+    }
+
+    final totalLeftOut = withProblem.length + byChoice.length;
+    if (totalLeftOut == 0) {
+      return (text: 'All accounts are included', isWarning: false);
+    }
+
+    final isWarning = withProblem.isNotEmpty;
+    if (totalLeftOut == 1) {
+      if (withProblem.isNotEmpty) {
+        final item = withProblem.first;
+        return (
+          text: '${item.account.name} is left out, ${item.reason}',
+          isWarning: true,
+        );
+      }
+      return (text: '${byChoice.first.name} is left out', isWarning: false);
+    }
+
+    final entries = <String>[
+      for (final item in withProblem) '${item.account.name} ${item.reason}',
+      for (final account in byChoice) '${account.name} not selected',
+    ];
+    final shown = entries.take(2).join(', ');
+    final remaining = entries.length - 2;
+    final summary = remaining > 0
+        ? '$totalLeftOut left out: $shown and $remaining more'
+        : '$totalLeftOut left out: $shown';
+    return (text: summary, isWarning: isWarning);
+  }
+
+  List<_RunEntry> _buildRunEntries(List<Account> accounts, Ipo? selectedIpo) {
+    final entries = <_RunEntry>[];
+    final includedIds = <String>{};
+
+    for (final account in accounts) {
+      final result = _results[account.id];
+      final isActive = _activeAccountId == account.id;
+      final isSelectedPending =
+          (_applying || _paused) &&
+          _isEligible(account) &&
+          _selectedAccounts.contains(account.id) &&
+          result == null;
+      if (result != null || isActive || isSelectedPending) {
+        includedIds.add(account.id);
+        entries.add(
+          _RunEntry(
+            account: account,
+            name: account.name,
+            maskedBoid: account.maskedBoid,
+            kitta: selectedIpo == null
+                ? null
+                : _effectiveKitta(account, selectedIpo),
+            result: result,
+            active: isActive,
+            canRetry:
+                result != null &&
+                !result.success &&
+                _isEligible(account) &&
+                !_applyBlocking,
+          ),
+        );
+      }
+    }
+
+    for (final entry in _results.entries) {
+      if (includedIds.contains(entry.key)) continue;
+      entries.add(
+        _RunEntry(
+          account: null,
+          name: 'Removed account',
+          maskedBoid: null,
+          kitta: null,
+          result: entry.value,
+          active: false,
+          canRetry: false,
+        ),
+      );
+    }
+
+    return entries;
+  }
+
+  Widget _buildPageHeader(BuildContext context, {required bool showRefresh}) {
+    return PageTitle(
+      title: 'Bulk apply',
+      trailing: showRefresh
+          ? IconButton(
+              icon: Icon(
+                Icons.refresh_rounded,
+                size: 20,
+                color: context.appInkMuted,
+              ),
+              onPressed: _loadIpos,
+              tooltip: 'Refresh open issues',
+              style: IconButton.styleFrom(
+                minimumSize: const Size(44, 44),
+                fixedSize: const Size(44, 44),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            )
+          : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final accounts = _accounts;
     final selectedIpo = _selectedIpo;
     final selectedAccounts = accounts
-        .where(
-          (a) => _selectedAccounts.contains(a.id) && _isEligible(a),
-        )
+        .where((a) => _selectedAccounts.contains(a.id) && _isEligible(a))
         .toList();
 
     final totalInvestment = selectedIpo == null
@@ -1009,51 +1202,54 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
                 _effectiveKitta(account, selectedIpo) * selectedIpo.sharePrice,
           );
 
-    final failures = <_FailureInfo>[];
-    for (final entry in _results.entries) {
-      if (entry.value.success) continue;
-      final account = _findAccount(accounts, entry.key);
-      final message = (entry.value.message ?? '').trim();
-      failures.add(
-        _FailureInfo(
-          name: account?.name ?? 'Removed account',
-          message: message.isEmpty ? 'Application failed' : message,
-        ),
-      );
-    }
+    final showRefresh =
+        accounts.isNotEmpty && !_applyBlocking && !(_loading && _ipos.isEmpty);
 
     return Scaffold(
       backgroundColor: context.appBg,
-      appBar: AppBar(
-        title: const Text('Bulk Apply'),
-        actions: [
-          if (accounts.isNotEmpty &&
-              !_applyBlocking &&
-              !(_loading && _ipos.isEmpty))
-            IconButton(
-              icon: const Icon(Icons.refresh_rounded, size: 20),
-              onPressed: _loadIpos,
-              tooltip: 'Refresh open issues',
-            ),
-        ],
-      ),
+      appBar: AppHeader(storage: widget.storage),
       body: _loading && _ipos.isEmpty
-          ? const Center(child: AppSpinner(size: 28))
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                  child: _buildPageHeader(context, showRefresh: false),
+                ),
+                const Expanded(child: Center(child: AppSpinner(size: 28))),
+              ],
+            )
           : accounts.isEmpty
-          ? EmptyState(
-              icon: Icons.person_outline_rounded,
-              title: 'No accounts added',
-              subtitle: selectedIpo != null
-                  ? 'Add and verify a MeroShare account to apply for ${selectedIpo.companyName}.'
-                  : 'Add and verify a MeroShare account before applying for '
-                        'issues in bulk.',
-              action: widget.onAddAccount == null
-                  ? null
-                  : ElevatedButton.icon(
-                      onPressed: widget.onAddAccount,
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Add account'),
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                  child: _buildPageHeader(context, showRefresh: false),
+                ),
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: EmptyState(
+                        icon: Icons.person_outline_rounded,
+                        title: 'No accounts added',
+                        subtitle: selectedIpo != null
+                            ? 'Add and verify a MeroShare account to apply for ${selectedIpo.companyName}.'
+                            : 'Add and verify a MeroShare account before applying for '
+                                  'issues in bulk.',
+                        action: widget.onAddAccount == null
+                            ? null
+                            : ElevatedButton.icon(
+                                onPressed: widget.onAddAccount,
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                                label: const Text('Add account'),
+                              ),
+                      ),
                     ),
+                  ),
+                ),
+              ],
             )
           : _buildBody(
               context,
@@ -1061,7 +1257,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
               selectedIpo,
               selectedAccounts,
               totalInvestment,
-              failures,
+              showRefresh: showRefresh,
             ),
     );
   }
@@ -1071,9 +1267,9 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
     List<Account> accounts,
     Ipo? selectedIpo,
     List<Account> selectedAccounts,
-    double totalInvestment,
-    List<_FailureInfo> failures,
-  ) {
+    double totalInvestment, {
+    required bool showRefresh,
+  }) {
     final eligible = accounts.where(_isEligible).toList();
     final hasIpos = _ipos.isNotEmpty;
     final allEligibleSelected =
@@ -1091,7 +1287,46 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
         selectedAccounts.isNotEmpty &&
         !_applyBlocking;
 
+    final showProgressSection = _applying || _paused || _results.isNotEmpty;
+    final runEntries = showProgressSection
+        ? _buildRunEntries(accounts, selectedIpo)
+        : const <_RunEntry>[];
+    final successCount = _results.values.where((r) => r.success).length;
+    final failedCount = _results.values.where((r) => !r.success).length;
+
+    final uniformUnits =
+        selectedIpo != null &&
+        selectedAccounts.isNotEmpty &&
+        selectedAccounts.every(
+          (a) =>
+              _effectiveKitta(a, selectedIpo) ==
+              _effectiveKitta(selectedAccounts.first, selectedIpo),
+        );
+    final perAccountAmount = uniformUnits
+        ? _effectiveKitta(selectedAccounts.first, selectedIpo) *
+              selectedIpo.sharePrice
+        : null;
+
+    final summary = _accountsSummary(accounts);
+    final picks = accounts.map((account) {
+      final issue = _accountIssueFor(account);
+      final isSelected = issue == null && _selectedAccounts.contains(account.id);
+      final hasOverride =
+          selectedIpo != null && _hasKittaOverride(account, selectedIpo);
+      return AccountPick(
+        id: account.id,
+        name: account.name,
+        selected: isSelected,
+        problem: issue?.label,
+        note: issue == null && hasOverride
+            ? '${_effectiveKitta(account, selectedIpo)} units'
+            : null,
+      );
+    }).toList();
+
     final content = <Widget>[
+      _buildPageHeader(context, showRefresh: showRefresh),
+      const SizedBox(height: 14),
       if (_journal != null) ...[
         _JournalBanner(
           journal: _journal!,
@@ -1101,7 +1336,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
           onResume: _resumeJournal,
           onDiscard: _discardJournal,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
       ],
       if (_fetchError != null && hasIpos) ...[
         NoticeBanner(
@@ -1112,83 +1347,65 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
           message: _fetchError!,
           action: TextButton(
             onPressed: _applyBlocking ? null : _loadIpos,
+            style: TextButton.styleFrom(
+              foregroundColor: context.appWarning,
+              minimumSize: const Size(44, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             child: const Text('Retry'),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
       ],
-      if (_results.isNotEmpty && !_applying) ...[
-        _ApplySummary(
-          success: _results.values.where((r) => r.success).length,
-          failed: failures.length,
-          failures: failures,
-          onRetryFailed: _applyBlocking ? null : _retryFailed,
-        ),
-        const SizedBox(height: 18),
-      ],
-      if (_applying || _paused) ...[
-        _ProgressCard(
-          done: _progressDone,
-          total: _progressTotal,
-          paused: _paused,
-          pauseRequested: _pauseRequested,
-          activeName: activeAccount?.name,
-        ),
-        const SizedBox(height: 16),
+      if (showProgressSection) ...[
+        if (_applying || _paused) ...[
+          _ProgressCard(
+            done: _progressDone,
+            total: _progressTotal,
+            paused: _paused,
+            pauseRequested: _pauseRequested,
+            activeName: activeAccount?.name,
+          ),
+          const SizedBox(height: 14),
+        ],
+        if (_results.isNotEmpty && !_applying) ...[
+          _ApplySummary(
+            success: successCount,
+            failed: failedCount,
+            onRetryFailed: _applyBlocking ? null : _retryFailed,
+          ),
+          const SizedBox(height: 14),
+        ],
+        if (runEntries.isNotEmpty) ...[
+          const SectionHeader(title: 'Applications'),
+          const SizedBox(height: 10),
+          _ApplicationsCard(
+            entries: runEntries,
+            paused: _paused,
+            onRetry: _retryAccount,
+          ),
+          const SizedBox(height: 16),
+        ],
       ],
       if (!hasIpos) ...[
         _buildEmptyIpos(context),
       ] else ...[
-        const SectionHeader(title: 'Select IPO'),
-        const SizedBox(height: 10),
-        ..._ipos.map((ipo) {
-          final open = ipo.isOpenAt(DateTime.now());
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _IpoSelector(
-              ipo: ipo,
-              selected: selectedIpo?.id == ipo.id,
-              open: open,
-              onTap: _applyBlocking || !open ? null : () => _selectIpo(ipo),
-            ),
-          );
-        }),
-        const SizedBox(height: 12),
         if (selectedIpo != null) ...[
-          _KittaCard(
+          _IpoAndUnitsCard(
             ipo: selectedIpo,
+            hasMultipleIpos: _ipos.length > 1,
             kitta: _globalKitta(selectedIpo),
             overrideCount: overrideCount,
             enabled: !_applyBlocking,
+            onPickIpo: _showIpoPickerSheet,
             onMinus: () => _adjustGlobalKitta(selectedIpo, -1),
             onPlus: () => _adjustGlobalKitta(selectedIpo, 1),
             onEdit: () => _editGlobalKitta(selectedIpo),
+            onSelectQuick: (value) => _setGlobalKitta(selectedIpo, value),
           ),
-          SizedBox(height: eligible.isEmpty ? 20 : 8),
+          const SizedBox(height: 14),
         ],
-        SectionHeader(
-          title: 'Accounts',
-          trailing: eligible.isEmpty
-              ? null
-              : TextButton(
-                  onPressed: _applyBlocking ? null : _toggleAllEligible,
-                  style: TextButton.styleFrom(
-                    foregroundColor: context.appAccent,
-                    disabledForegroundColor: context.appInkLight,
-                    minimumSize: const Size(44, 40),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    textStyle: AppTheme.sans(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  child: Text(
-                    allEligibleSelected ? 'Deselect all' : 'Select all',
-                  ),
-                ),
-        ),
-        if (eligible.isEmpty) const SizedBox(height: 10),
         if (eligible.isEmpty) ...[
           NoticeBanner(
             icon: Icons.error_outline_rounded,
@@ -1204,21 +1421,17 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
                     onPressed: widget.onAddAccount,
                     style: TextButton.styleFrom(
                       foregroundColor: context.appWarning,
-                      minimumSize: const Size(44, 40),
+                      minimumSize: const Size(44, 44),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 8,
                       ),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      textStyle: AppTheme.sans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
                     ),
                     child: const Text('Fix'),
                   ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
         ] else if (_apiAccount == null) ...[
           NoticeBanner(
             icon: Icons.key_off_rounded,
@@ -1227,28 +1440,47 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
             message:
                 'No account has MeroShare credentials saved yet. Add them in Accounts.',
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
         ],
-        _AccountList(
-          accounts: accounts,
-          selected: _selectedAccounts,
-          results: _results,
-          applying: _applying,
-          paused: _paused,
-          activeAccountId: _activeAccountId,
-          kittaFor: selectedIpo == null
+        AccountsDropdownCard(
+          selectedCount: selectedAccounts.length,
+          totalCount: accounts.length,
+          summary: summary.text,
+          summaryIsWarning: summary.isWarning,
+          expanded: _accountsExpanded,
+          onToggleExpanded: () =>
+              setState(() => _accountsExpanded = !_accountsExpanded),
+          selectAllLabel: eligible.isEmpty
               ? null
-              : (account) => _effectiveKitta(account, selectedIpo),
-          hasOverride: selectedIpo == null
+              : (allEligibleSelected ? 'Deselect all' : 'Select all'),
+          onSelectAll: _applyBlocking || eligible.isEmpty
               ? null
-              : (account) => _hasKittaOverride(account, selectedIpo),
-          onToggle: _applyBlocking ? null : _toggleAccount,
-          onRetry: _applyBlocking ? null : _retryAccount,
-          onEditKitta: !_applyBlocking && selectedIpo != null
-              ? (account) => _editAccountKitta(account, selectedIpo)
-              : null,
+              : _toggleAllEligible,
+          picks: picks,
+          onToggleAccount: _applyBlocking ? null : _toggleAccount,
+          footer: selectedIpo == null
+              ? null
+              : TextButton(
+                  onPressed: _applyBlocking || selectedAccounts.isEmpty
+                      ? null
+                      : () => _showAccountUnitsPicker(
+                          selectedIpo,
+                          selectedAccounts,
+                        ),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(44, 44),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                  child: const Text(
+                    'Set different units for an account',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
         ),
-        const SizedBox(height: 100),
+        const SizedBox(height: 16),
       ],
     ];
 
@@ -1256,7 +1488,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       children: [
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: content,
@@ -1270,6 +1502,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
             pauseRequested: _pauseRequested,
             cancelRequested: _cancelRequested,
             selectedCount: selectedAccounts.length,
+            perAccountAmount: perAccountAmount,
             totalInvestment: totalInvestment,
             canApply: canApply,
             hasResults: _results.isNotEmpty,
@@ -1310,126 +1543,102 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
   }
 }
 
-// ── Summary & progress ───────────────────────────────────────────────────────
-
-class _FailureInfo {
-  final String name;
-  final String message;
-
-  const _FailureInfo({required this.name, required this.message});
+String _formatIssueReason(String label) {
+  if (label.isEmpty || label.startsWith('DEMAT')) return label;
+  return '${label[0].toLowerCase()}${label.substring(1)}';
 }
+
+({String text, bool urgent, bool closed}) _ipoCloseStatus(
+  Ipo ipo,
+  DateTime now,
+) {
+  if (!ipo.datesConfirmed) {
+    return (text: 'Dates not announced', urgent: false, closed: false);
+  }
+  if (!ipo.isOpenAt(now)) {
+    return (
+      text: 'Closed ${_shortDateFormat.format(ipo.closeDate)}',
+      urgent: false,
+      closed: true,
+    );
+  }
+  if (ipo.closingUrgentAt(now)) {
+    final days = ipo.daysLeftAt(now);
+    return (
+      text: days <= 0 ? 'Closes today' : 'Closes tomorrow',
+      urgent: true,
+      closed: false,
+    );
+  }
+  return (
+    text: 'Closes ${_shortDateFormat.format(ipo.closeDate)}',
+    urgent: false,
+    closed: false,
+  );
+}
+
+// ── Summary & progress ───────────────────────────────────────────────────────
 
 class _ApplySummary extends StatelessWidget {
   final int success;
   final int failed;
-  final List<_FailureInfo> failures;
   final VoidCallback? onRetryFailed;
 
   const _ApplySummary({
     required this.success,
     required this.failed,
-    required this.failures,
     this.onRetryFailed,
   });
 
   @override
   Widget build(BuildContext context) {
     final allOk = failed == 0;
-    final accent = allOk ? context.appSuccess : context.appWarning;
+    final tint = allOk ? context.appSuccess : context.appWarning;
     final bg = allOk ? context.appSuccessLight : context.appWarningLight;
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: accent.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: tint.withValues(alpha: 0.25)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Icon(
-                allOk
-                    ? Icons.check_circle_outline_rounded
-                    : Icons.warning_amber_rounded,
-                size: 18,
-                color: accent,
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  allOk
-                      ? '$success application${success == 1 ? '' : 's'} submitted successfully'
-                      : '$success succeeded · $failed failed',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: accent,
-                  ),
-                ),
-              ),
-              if (!allOk && onRetryFailed != null)
-                TextButton(
-                  onPressed: onRetryFailed,
-                  style: TextButton.styleFrom(
-                    foregroundColor: context.appWarning,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    minimumSize: const Size(48, 48),
-                  ),
-                  child: const Text(
-                    'Retry Failed',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                ),
-            ],
+          Icon(
+            allOk
+                ? Icons.check_circle_outline_rounded
+                : Icons.warning_amber_rounded,
+            size: 18,
+            color: tint,
           ),
-          if (failures.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            const FlatDivider(),
-            const SizedBox(height: 8),
-            ...failures.map(
-              (failure) => Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: 12,
-                        color: context.appWarning,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            failure.name,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: context.appInk,
-                            ),
-                          ),
-                          Text(
-                            failure.message,
-                            style: TextStyle(
-                              fontSize: 11,
-                              height: 1.35,
-                              color: context.appWarning,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              allOk
+                  ? '$success application${success == 1 ? '' : 's'} submitted'
+                  : '$success succeeded • $failed failed',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: tint,
               ),
+            ),
+          ),
+          if (!allOk && onRetryFailed != null) ...[
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: onRetryFailed,
+              style: TextButton.styleFrom(
+                foregroundColor: context.appWarning,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                minimumSize: const Size(44, 44),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('Retry failed'),
             ),
           ],
         ],
@@ -1455,36 +1664,31 @@ class _ProgressCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pct = total <= 0
-        ? 0.0
-        : (done / total).clamp(0.0, 1.0).toDouble();
+    final pct = total <= 0 ? 0.0 : (done / total).clamp(0.0, 1.0).toDouble();
     final tint = paused ? context.appWarning : context.appAccent;
 
     return SurfaceCard(
-      padding: const EdgeInsets.all(14),
+      radius: 18,
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               if (paused)
-                Icon(
-                  Icons.pause_circle_filled_rounded,
-                  size: 16,
-                  color: tint,
-                )
+                Icon(Icons.pause_circle_filled_rounded, size: 18, color: tint)
               else
-                const AppSpinner(size: 14),
-              const SizedBox(width: 8),
+                const AppSpinner(size: 16),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   paused
-                      ? 'Paused · $done of $total complete'
+                      ? 'Paused • $done of $total complete'
                       : activeName != null
                       ? 'Applying for $activeName'
-                      : 'Applying · $done of $total',
+                      : 'Applying • $done of $total',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 14,
                     fontWeight: FontWeight.w600,
                     color: context.appInk,
                   ),
@@ -1496,8 +1700,8 @@ class _ProgressCard extends StatelessWidget {
               Text(
                 '$done/$total',
                 style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
                   color: context.appInkMuted,
                 ),
               ),
@@ -1509,7 +1713,7 @@ class _ProgressCard extends StatelessWidget {
             child: LinearProgressIndicator(
               value: pct,
               minHeight: 5,
-              backgroundColor: context.appBorder,
+              backgroundColor: context.appSurfaceAlt,
               color: tint,
             ),
           ),
@@ -1517,10 +1721,7 @@ class _ProgressCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Pausing after the current account finishes…',
-              style: TextStyle(
-                fontSize: 11,
-                color: context.appInkMuted,
-              ),
+              style: TextStyle(fontSize: 12, color: context.appInkMuted),
             ),
           ],
         ],
@@ -1553,13 +1754,11 @@ class _JournalBanner extends StatelessWidget {
     final pct = total <= 0 ? 0.0 : (done / total).clamp(0.0, 1.0).toDouble();
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: context.appAccentLight,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: context.appAccent.withValues(alpha: 0.28),
-        ),
+        color: context.appSurfaceAlt,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: context.appAccent.withValues(alpha: 0.24)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1567,31 +1766,33 @@ class _JournalBanner extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Icons.history_rounded,
-                size: 18,
-                color: context.appAccent,
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(
+                  Icons.history_rounded,
+                  size: 18,
+                  color: context.appAccent,
+                ),
               ),
-              const SizedBox(width: 9),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'UNFINISHED RUN',
+                      'Unfinished run',
                       style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.7,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                         color: context.appAccent,
                       ),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     Text(
                       journal.ipo.companyName,
                       style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                         color: context.appInk,
                       ),
                       maxLines: 2,
@@ -1599,9 +1800,9 @@ class _JournalBanner extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '$done of $total accounts complete · $pendingCount remaining',
+                      '$done of $total accounts complete • $pendingCount remaining',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         color: context.appInkMuted,
                       ),
                     ),
@@ -1625,9 +1826,9 @@ class _JournalBanner extends StatelessWidget {
             Text(
               'This issue has closed. Resume is unavailable, but you can discard the saved run.',
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 12,
                 height: 1.35,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w500,
                 color: context.appWarning,
               ),
             ),
@@ -1636,9 +1837,9 @@ class _JournalBanner extends StatelessWidget {
             Text(
               '$missingCount saved account${missingCount == 1 ? '' : 's'} no longer exist and will be skipped.',
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 12,
                 height: 1.35,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w500,
                 color: context.appWarning,
               ),
             ),
@@ -1650,18 +1851,26 @@ class _JournalBanner extends StatelessWidget {
                 child: ElevatedButton(
                   onPressed: open ? onResume : null,
                   style: ElevatedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(42),
+                    minimumSize: const Size.fromHeight(46),
+                    backgroundColor: context.appButton,
+                    foregroundColor: context.appOnButton,
+                    disabledBackgroundColor: context.appSurface,
+                    disabledForegroundColor: context.appInkLight,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                   ),
-                  child: Text(open ? 'Resume saved run' : 'Issue closed'),
+                  child: Text(
+                    open ? 'Resume saved run' : 'Issue closed',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
               OutlinedButton(
                 onPressed: onDiscard,
                 style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 42),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  minimumSize: const Size(44, 46),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
                 ),
                 child: const Text('Discard'),
               ),
@@ -1673,151 +1882,54 @@ class _JournalBanner extends StatelessWidget {
   }
 }
 
-// ── Units editor card ────────────────────────────────────────────────────────
+class _RunEntry {
+  final Account? account;
+  final String name;
+  final String? maskedBoid;
+  final int? kitta;
+  final ApplyResult? result;
+  final bool active;
+  final bool canRetry;
 
-class _KittaCard extends StatelessWidget {
-  final Ipo ipo;
-  final int kitta;
-  final int overrideCount;
-  final bool enabled;
-  final VoidCallback onMinus;
-  final VoidCallback onPlus;
-  final VoidCallback onEdit;
-
-  const _KittaCard({
-    required this.ipo,
+  const _RunEntry({
+    required this.account,
+    required this.name,
+    required this.maskedBoid,
     required this.kitta,
-    required this.overrideCount,
-    required this.enabled,
-    required this.onMinus,
-    required this.onPlus,
-    required this.onEdit,
+    required this.result,
+    required this.active,
+    required this.canRetry,
+  });
+}
+
+class _ApplicationsCard extends StatelessWidget {
+  final List<_RunEntry> entries;
+  final bool paused;
+  final void Function(Account account) onRetry;
+
+  const _ApplicationsCard({
+    required this.entries,
+    required this.paused,
+    required this.onRetry,
   });
 
   @override
   Widget build(BuildContext context) {
-    final minimum = ipo.minShares > 0 ? ipo.minShares : 1;
     return SurfaceCard(
-      padding: const EdgeInsets.all(16),
+      radius: 18,
+      padding: EdgeInsets.zero,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(
-                Icons.tune_rounded,
-                size: 16,
-                color: context.appAccent,
+          for (var i = 0; i < entries.length; i++) ...[
+            if (i > 0)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: FlatDivider(),
               ),
-              const SizedBox(width: 8),
-              Text(
-                'Units per account',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: context.appInk,
-                ),
-              ),
-              const Spacer(),
-              if (overrideCount > 0)
-                TagChip(
-                  label:
-                      '$overrideCount custom',
-                  color: context.appAccent,
-                  bgColor: context.appAccentLight,
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              _StepButton(
-                icon: Icons.remove_rounded,
-                onTap: enabled && kitta > minimum ? onMinus : null,
-              ),
-              Expanded(
-                child: InkWell(
-                  onTap: enabled ? onEdit : null,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Column(
-                      children: [
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                            textBaseline: TextBaseline.alphabetic,
-                            children: [
-                              Text(
-                                '$kitta',
-                                style: TextStyle(
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w800,
-                                  height: 1.1,
-                                  color: context.appInk,
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                              Text(
-                                'units each',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: context.appInkMuted,
-                                ),
-                              ),
-                              if (enabled) ...[
-                                const SizedBox(width: 5),
-                                Icon(
-                                  Icons.edit_rounded,
-                                  size: 12,
-                                  color: context.appInkMuted,
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${_money(kitta * ipo.sharePrice)} per account',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: context.appInkMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              _StepButton(
-                icon: Icons.add_rounded,
-                onTap: enabled ? onPlus : null,
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Minimum ${ipo.minShares > 0 ? ipo.minShares : 1} units · step '
-            '${ipo.minShares > 0 ? ipo.minShares : 10} · tap the number to type an exact amount',
-            style: TextStyle(
-              fontSize: 11,
-              height: 1.35,
-              color: context.appInkMuted,
-            ),
-          ),
-          if (overrideCount > 0) ...[
-            const SizedBox(height: 6),
-            Text(
-              'Some selected accounts use custom units. Tap an account’s unit chip to change it.',
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.35,
-                fontWeight: FontWeight.w600,
-                color: context.appAccent,
-              ),
+            _ApplicationRunRow(
+              entry: entries[i],
+              paused: paused,
+              onRetry: onRetry,
             ),
           ],
         ],
@@ -1826,33 +1938,516 @@ class _KittaCard extends StatelessWidget {
   }
 }
 
+class _ApplicationRunRow extends StatelessWidget {
+  final _RunEntry entry;
+  final bool paused;
+  final void Function(Account account) onRetry;
+
+  const _ApplicationRunRow({
+    required this.entry,
+    required this.paused,
+    required this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final result = entry.result;
+    final failed = result != null && !result.success;
+    final failureMessage = (result?.message ?? '').trim().isEmpty
+        ? 'Application failed'
+        : result!.message!.trim();
+    final metaParts = <String>[
+      if (entry.maskedBoid != null && entry.maskedBoid!.isNotEmpty)
+        entry.maskedBoid!,
+      if (entry.kitta != null) '${entry.kitta} units',
+    ];
+    final subtitle = metaParts.join(' • ');
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: context.appInk,
+                      ),
+                    ),
+                    if (subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: context.appInkMuted,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              _buildStatus(context),
+            ],
+          ),
+          if (failed) ...[
+            const SizedBox(height: 6),
+            Text(
+              failureMessage,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.35,
+                color: context.appError,
+              ),
+            ),
+            if (entry.canRetry && entry.account != null) ...[
+              const SizedBox(height: 2),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => onRetry(entry.account!),
+                  style: TextButton.styleFrom(
+                    foregroundColor: context.appAccent,
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
+                    minimumSize: const Size(44, 44),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Retry'),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatus(BuildContext context) {
+    if (entry.active) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const AppSpinner(size: 14),
+          const SizedBox(width: 6),
+          Text(
+            'Applying',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: context.appAccent,
+            ),
+          ),
+        ],
+      );
+    }
+    if (entry.result != null) {
+      return StatusBadge(
+        label: entry.result!.success ? 'Applied' : 'Failed',
+        type: entry.result!.success ? StatusType.success : StatusType.error,
+      );
+    }
+    if (paused) {
+      return Text(
+        'Paused',
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: context.appWarning,
+        ),
+      );
+    }
+    return Text(
+      'Waiting',
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: context.appInkMuted,
+      ),
+    );
+  }
+}
+
+// ── IPO & units card ─────────────────────────────────────────────────────────
+
+class _IpoAndUnitsCard extends StatelessWidget {
+  final Ipo ipo;
+  final bool hasMultipleIpos;
+  final int kitta;
+  final int overrideCount;
+  final bool enabled;
+  final VoidCallback onPickIpo;
+  final VoidCallback onMinus;
+  final VoidCallback onPlus;
+  final VoidCallback onEdit;
+  final ValueChanged<int> onSelectQuick;
+
+  const _IpoAndUnitsCard({
+    required this.ipo,
+    required this.hasMultipleIpos,
+    required this.kitta,
+    required this.overrideCount,
+    required this.enabled,
+    required this.onPickIpo,
+    required this.onMinus,
+    required this.onPlus,
+    required this.onEdit,
+    required this.onSelectQuick,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final closeStatus = _ipoCloseStatus(ipo, now);
+    final closeColor = closeStatus.closed
+        ? context.appError
+        : closeStatus.urgent
+        ? context.appWarning
+        : context.appInkMuted;
+    final minimum = ipo.minShares > 0 ? ipo.minShares : 1;
+    final quickBase = ipo.minShares > 0 ? ipo.minShares : 10;
+    final quickChoices = [
+      quickBase,
+      quickBase * 2,
+      quickBase * 5,
+      quickBase * 10,
+    ];
+    final canPickIpo = hasMultipleIpos && enabled;
+
+    final labelBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'Units per account',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: context.appInk,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Minimum $minimum',
+          style: TextStyle(
+            fontSize: 12,
+            color: context.appInkMuted,
+          ),
+        ),
+      ],
+    );
+
+    final stepper = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _StepButton(
+          icon: Icons.remove_rounded,
+          tooltip: 'Decrease units',
+          onTap: enabled && kitta > minimum ? onMinus : null,
+        ),
+        const SizedBox(width: 4),
+        Semantics(
+          button: true,
+          enabled: enabled,
+          label: '$kitta units, tap to edit',
+          child: InkWell(
+            onTap: enabled ? onEdit : null,
+            borderRadius: BorderRadius.circular(10),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: 44,
+                maxWidth: 76,
+                minHeight: 44,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                ),
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '$kitta',
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: context.appInk,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        _StepButton(
+          icon: Icons.add_rounded,
+          tooltip: 'Increase units',
+          onTap: enabled ? onPlus : null,
+        ),
+      ],
+    );
+
+    return SurfaceCard(
+      radius: 18,
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            button: hasMultipleIpos,
+            enabled: canPickIpo,
+            child: InkWell(
+              onTap: canPickIpo ? onPickIpo : null,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(18),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+                child: Row(
+                  children: [
+                    SymbolTile(text: issueSymbol(ipo.symbol, ipo.companyName)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            ipo.companyName,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              height: 1.25,
+                              color: context.appInk,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${_money(ipo.sharePrice)} per unit • ${closeStatus.text}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.3,
+                              color: closeColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (hasMultipleIpos) ...[
+                      const SizedBox(width: 8),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 22,
+                        color: enabled
+                            ? context.appInkLight
+                            : context.appInkLight.withValues(alpha: 0.45),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: FlatDivider(),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final textScale =
+                        MediaQuery.textScalerOf(context).scale(14) / 14;
+                    final stacked =
+                        constraints.maxWidth < 300 || textScale > 1.25;
+                    if (stacked) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          labelBlock,
+                          const SizedBox(height: 10),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: stepper,
+                          ),
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        Expanded(child: labelBlock),
+                        const SizedBox(width: 10),
+                        stepper,
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    for (var i = 0; i < quickChoices.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      Expanded(
+                        child: _QuickChoiceButton(
+                          value: quickChoices[i],
+                          selected: kitta == quickChoices[i],
+                          enabled: enabled,
+                          onTap: () => onSelectQuick(quickChoices[i]),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (overrideCount > 0) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    overrideCount == 1
+                        ? '1 account uses its own units'
+                        : '$overrideCount accounts use their own units',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: context.appAccent,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickChoiceButton extends StatelessWidget {
+  final int value;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _QuickChoiceButton({
+    required this.value,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final br = BorderRadius.circular(12);
+    return Semantics(
+      button: true,
+      selected: selected,
+      enabled: enabled,
+      label: '$value units',
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 44),
+        decoration: BoxDecoration(
+          color: selected ? context.appSurfaceAlt : context.appSurface,
+          borderRadius: br,
+          border: Border.all(
+            color: selected ? context.appSelected : context.appBorder,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: br,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: enabled ? onTap : null,
+            borderRadius: br,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '$value',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected
+                          ? context.appAccent
+                          : enabled
+                          ? context.appInk
+                          : context.appInkLight,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _StepButton extends StatelessWidget {
   final IconData icon;
+  final String tooltip;
   final VoidCallback? onTap;
-  final double size;
 
   const _StepButton({
     required this.icon,
+    required this.tooltip,
     this.onTap,
-    this.size = 42,
   });
 
   @override
   Widget build(BuildContext context) {
     final enabled = onTap != null;
-    return Material(
-      color: context.appSurfaceAlt,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Icon(
-            icon,
-            size: 19,
-            color: enabled ? context.appInk : context.appInkLight,
+    final br = BorderRadius.circular(13);
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: tooltip,
+        excludeSemantics: true,
+        child: Material(
+          color: context.appSurfaceAlt,
+          borderRadius: br,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: br,
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Icon(
+                icon,
+                size: 20,
+                color: enabled ? context.appAccent : context.appInkLight,
+              ),
+            ),
           ),
         ),
       ),
@@ -1860,577 +2455,293 @@ class _StepButton extends StatelessWidget {
   }
 }
 
-// ── IPO selector ─────────────────────────────────────────────────────────────
+// ── IPO picker sheet ─────────────────────────────────────────────────────────
 
-class _IpoSelector extends StatelessWidget {
+class _IpoPickerSheet extends StatelessWidget {
+  final List<Ipo> ipos;
+  final String? selectedId;
+
+  const _IpoPickerSheet({required this.ipos, required this.selectedId});
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final maxHeight = ((media.size.height - media.padding.top) * 0.85)
+        .clamp(220.0, media.size.height)
+        .toDouble();
+    final now = DateTime.now();
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Container(
+        decoration: BoxDecoration(
+          color: context.appSurface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const BottomSheetHandle(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Text(
+                  'Choose an IPO',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: context.appInk,
+                  ),
+                ),
+              ),
+              const FlatDivider(),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.only(bottom: 12),
+                  itemCount: ipos.length,
+                  separatorBuilder: (_, _) => const FlatDivider(indent: 20),
+                  itemBuilder: (context, index) {
+                    final ipo = ipos[index];
+                    final selected = ipo.id == selectedId;
+                    final open = ipo.isOpenAt(now);
+                    final closeStatus = _ipoCloseStatus(ipo, now);
+                    final typeLabel = issueTypeLabel(ipo.type);
+                    final meta = [
+                      if (typeLabel.isNotEmpty) typeLabel,
+                      _money(ipo.sharePrice),
+                      closeStatus.text,
+                    ].join(' • ');
+                    final metaColor = closeStatus.closed
+                        ? context.appError
+                        : closeStatus.urgent
+                        ? context.appWarning
+                        : context.appInkMuted;
+
+                    return Semantics(
+                      button: true,
+                      selected: selected,
+                      enabled: open,
+                      child: InkWell(
+                        onTap: open ? () => Navigator.pop(context, ipo) : null,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 60),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 12,
+                            ),
+                            child: Row(
+                              children: [
+                                SymbolTile(
+                                  text: issueSymbol(
+                                    ipo.symbol,
+                                    ipo.companyName,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        ipo.companyName,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: open
+                                              ? context.appInk
+                                              : context.appInkMuted,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        meta,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          height: 1.3,
+                                          color: metaColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (selected) ...[
+                                  const SizedBox(width: 10),
+                                  Icon(
+                                    Icons.check_rounded,
+                                    size: 20,
+                                    color: context.appAccent,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Per-account units picker sheet ───────────────────────────────────────────
+
+class _AccountUnitsPickerSheet extends StatelessWidget {
   final Ipo ipo;
-  final bool selected;
-  final bool open;
-  final VoidCallback? onTap;
+  final List<Account> accounts;
+  final int Function(Account) kittaFor;
+  final bool Function(Account) hasOverride;
 
-  const _IpoSelector({
+  const _AccountUnitsPickerSheet({
     required this.ipo,
-    required this.selected,
-    required this.open,
-    this.onTap,
+    required this.accounts,
+    required this.kittaFor,
+    required this.hasOverride,
   });
 
   @override
   Widget build(BuildContext context) {
-    final fmt = DateFormat('MMM d');
-    final closingSoon = open && ipo.closingUrgent;
-    final fg = !open
-        ? context.appInkMuted
-        : selected
-        ? context.appAccent
-        : context.appInk;
-    final tagColor = !open
-        ? context.appError
-        : selected
-        ? context.appAccent
-        : context.appInkMuted;
-    final tagBg = !open
-        ? context.appErrorLight
-        : selected
-        ? context.appAccent.withValues(alpha: 0.15)
-        : context.appSurfaceAlt;
+    final media = MediaQuery.of(context);
+    final maxHeight = ((media.size.height - media.padding.top) * 0.85)
+        .clamp(220.0, media.size.height)
+        .toDouble();
 
-    return Semantics(
-      button: true,
-      enabled: onTap != null,
-      selected: selected,
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.all(13),
-          decoration: BoxDecoration(
-            color: selected ? context.appAccentLight : context.appSurface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: selected
-                  ? context.appAccent
-                  : closingSoon
-                  ? context.appWarning.withValues(alpha: 0.45)
-                  : context.appBorder,
-              width: selected ? 1.5 : 1,
-            ),
-          ),
-          child: Row(
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Container(
+        decoration: BoxDecoration(
+          color: context.appSurface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: selected ? context.appAccent : context.appBorder,
-                    width: 1.5,
-                  ),
-                  color: selected ? context.appAccent : Colors.transparent,
-                ),
-                child: selected
-                    ? const Icon(Icons.check, size: 11, color: Colors.white)
-                    : null,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
+              const BottomSheetHandle(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Text(
+                      'Set different units',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: context.appInk,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
                     Text(
                       ipo.companyName,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: fg,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${ipo.symbol} · ${_money(ipo.sharePrice)} · Min ${ipo.minShares} units',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: selected
-                            ? context.appAccent
-                            : context.appInkMuted,
-                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      !ipo.datesConfirmed
-                          ? 'Dates not announced'
-                          : open
-                          ? 'Closes ${fmt.format(ipo.closeDate)}'
-                          : 'Closed ${fmt.format(ipo.closeDate)}',
                       style: TextStyle(
-                        fontSize: 11,
-                        color: selected
-                            ? context.appAccent
-                            : context.appInkMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  TagChip(
-                    label: open ? issueTypeLabel(ipo.type) : 'Closed',
-                    color: tagColor,
-                    bgColor: tagBg,
-                  ),
-                  if (closingSoon) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      ipo.daysLeft <= 0 ? 'Closes today' : 'Closing soon',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: context.appWarning,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ── Account list ─────────────────────────────────────────────────────────────
-
-class _AccountList extends StatelessWidget {
-  final List<Account> accounts;
-  final Set<String> selected;
-  final Map<String, ApplyResult> results;
-  final bool applying;
-  final bool paused;
-  final String? activeAccountId;
-  final int Function(Account)? kittaFor;
-  final bool Function(Account)? hasOverride;
-  final void Function(String)? onToggle;
-  final void Function(Account)? onRetry;
-  final void Function(Account)? onEditKitta;
-
-  const _AccountList({
-    required this.accounts,
-    required this.selected,
-    required this.results,
-    required this.applying,
-    required this.paused,
-    this.activeAccountId,
-    this.kittaFor,
-    this.hasOverride,
-    this.onToggle,
-    this.onRetry,
-    this.onEditKitta,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return SurfaceCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: accounts.asMap().entries.map((entry) {
-          final account = entry.value;
-          final issue = _accountIssueFor(account);
-          final eligible = issue == null;
-          final isSelected = eligible && selected.contains(account.id);
-          final result = results[account.id];
-          final isActive = activeAccountId == account.id;
-          final isQueued =
-              applying && isSelected && result == null && !isActive;
-          final isPausedPending = paused && isSelected && result == null;
-          final kitta = kittaFor?.call(account);
-          final custom = hasOverride?.call(account) ?? false;
-
-          return Column(
-            children: [
-              if (entry.key > 0) const FlatDivider(indent: 14),
-              _AccountApplyTile(
-                account: account,
-                eligible: eligible,
-                issue: issue,
-                selected: isSelected,
-                result: result,
-                active: isActive,
-                queued: isQueued,
-                pausedPending: isPausedPending,
-                kitta: eligible ? kitta : null,
-                customKitta: custom,
-                onTap: eligible && onToggle != null
-                    ? () => onToggle!(account.id)
-                    : null,
-                onRetry: eligible && onRetry != null
-                    ? () => onRetry!(account)
-                    : null,
-                onEditKitta:
-                    eligible && !applying && !paused && onEditKitta != null
-                    ? () => onEditKitta!(account)
-                    : null,
-              ),
-            ],
-          );
-        }).toList(),
-      ),
-    );
-  }
-}
-
-class _AccountApplyTile extends StatelessWidget {
-  final Account account;
-  final bool eligible;
-  final _AccountIssue? issue;
-  final bool selected;
-  final ApplyResult? result;
-  final bool active;
-  final bool queued;
-  final bool pausedPending;
-  final int? kitta;
-  final bool customKitta;
-  final VoidCallback? onTap;
-  final VoidCallback? onRetry;
-  final VoidCallback? onEditKitta;
-
-  const _AccountApplyTile({
-    required this.account,
-    required this.eligible,
-    this.issue,
-    required this.selected,
-    this.result,
-    required this.active,
-    required this.queued,
-    required this.pausedPending,
-    this.kitta,
-    this.customKitta = false,
-    this.onTap,
-    this.onRetry,
-    this.onEditKitta,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    Color? tileColor;
-    if (result != null) {
-      tileColor = result!.success
-          ? context.appSuccess.withValues(alpha: 0.06)
-          : context.appError.withValues(alpha: 0.05);
-    }
-
-    final subtitle = StringBuffer(account.maskedBoid);
-    if (account.dpName.isNotEmpty) subtitle.write(' · ${account.dpName}');
-
-    return Material(
-      color: tileColor ?? Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: _SelectionMark(
-                  selected: selected,
-                  enabled: eligible,
-                ),
-              ),
-              const SizedBox(width: 10),
-              AppAvatar(name: account.name, size: 38),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      account.name,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: eligible
-                            ? context.appInk
-                            : context.appInkMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      subtitle.toString(),
-                      style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 13,
                         color: context.appInkMuted,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                    if (issue != null) ...[
-                      const SizedBox(height: 6),
-                      StatusBadge(
-                        label: issue!.label,
-                        type: issue!.type,
-                        icon: issue!.icon,
-                      ),
-                    ],
-                    if (eligible && kitta != null) ...[
-                      const SizedBox(height: 7),
-                      _KittaChip(
-                        kitta: kitta!,
-                        custom: customKitta,
-                        onTap: onEditKitta,
-                      ),
-                    ],
-                    if (result != null && !result!.success) ...[
-                      const SizedBox(height: 7),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: context.appErrorLight,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(top: 1),
-                              child: Icon(
-                                Icons.error_outline_rounded,
-                                size: 13,
-                                color: context.appError,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                (result!.message ?? '').trim().isEmpty
-                                    ? 'Application failed'
-                                    : result!.message!.trim(),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  height: 1.35,
-                                  fontWeight: FontWeight.w500,
-                                  color: context.appError,
-                                ),
-                                maxLines: 4,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (onRetry != null) ...[
-                              const SizedBox(width: 4),
-                              InkWell(
-                                onTap: onRetry,
-                                borderRadius: BorderRadius.circular(6),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  child: Text(
-                                    'Retry',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: context.appError,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: _buildTrailing(context),
+              const FlatDivider(),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.only(bottom: 12),
+                  itemCount: accounts.length,
+                  separatorBuilder: (_, _) => const FlatDivider(indent: 20),
+                  itemBuilder: (context, index) {
+                    final account = accounts[index];
+                    final units = kittaFor(account);
+                    final custom = hasOverride(account);
+
+                    return InkWell(
+                      onTap: () => Navigator.pop(context, account),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 56),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            children: [
+                              AppAvatar(name: account.name, size: 36),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      account.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: context.appInk,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      account.maskedBoid,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: context.appInkMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                '$units units',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: custom
+                                      ? context.appAccent
+                                      : context.appInkMuted,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
+                                color: context.appInkLight,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildTrailing(BuildContext context) {
-    if (active) return const AppSpinner(size: 16);
-    if (result != null) return _ResultPill(success: result!.success);
-    if (queued) {
-      return Text(
-        'Queued',
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: context.appInkMuted,
-        ),
-      );
-    }
-    if (pausedPending) {
-      return Icon(
-        Icons.pause_circle_outline_rounded,
-        size: 17,
-        color: context.appWarning,
-      );
-    }
-    return const SizedBox.shrink();
-  }
-}
-
-class _SelectionMark extends StatelessWidget {
-  final bool selected;
-  final bool enabled;
-
-  const _SelectionMark({required this.selected, required this.enabled});
-
-  @override
-  Widget build(BuildContext context) {
-    final Color fill;
-    final Color border;
-    if (!enabled) {
-      fill = context.appSurfaceAlt;
-      border = context.appBorder;
-    } else if (selected) {
-      fill = context.appAccent;
-      border = context.appAccent;
-    } else {
-      fill = Colors.transparent;
-      border = context.appBorder;
-    }
-
-    return Semantics(
-      selected: enabled ? selected : false,
-      enabled: enabled,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        width: 20,
-        height: 20,
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: border, width: 1.5),
-        ),
-        alignment: Alignment.center,
-        child: selected && enabled
-            ? const Icon(Icons.check_rounded, size: 13, color: Colors.white)
-            : !enabled
-            ? Icon(
-                Icons.remove_rounded,
-                size: 12,
-                color: context.appInkLight,
-              )
-            : null,
-      ),
-    );
-  }
-}
-
-class _KittaChip extends StatelessWidget {
-  final int kitta;
-  final bool custom;
-  final VoidCallback? onTap;
-
-  const _KittaChip({
-    required this.kitta,
-    required this.custom,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final fg = custom ? context.appAccent : context.appInkMuted;
-    final bg = custom ? context.appAccentLight : context.appSurfaceAlt;
-    return Material(
-      color: bg,
-      borderRadius: BorderRadius.circular(8),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.tune_rounded, size: 11, color: fg),
-              const SizedBox(width: 4),
-              Text(
-                '$kitta units',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: fg,
-                ),
-              ),
-              if (custom) ...[
-                const SizedBox(width: 3),
-                Text(
-                  'custom',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: fg,
-                  ),
-                ),
-              ],
-              if (onTap != null) ...[
-                const SizedBox(width: 3),
-                Icon(Icons.edit_rounded, size: 10, color: fg),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ResultPill extends StatelessWidget {
-  final bool success;
-
-  const _ResultPill({required this.success});
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: success ? context.appSuccessLight : context.appErrorLight,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            success ? Icons.check_rounded : Icons.close_rounded,
-            size: 11,
-            color: success ? context.appSuccess : context.appError,
-          ),
-          const SizedBox(width: 3),
-          Text(
-            success ? 'Applied' : 'Failed',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: success ? context.appSuccess : context.appError,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -2444,6 +2755,7 @@ class _BottomBar extends StatelessWidget {
   final bool pauseRequested;
   final bool cancelRequested;
   final int selectedCount;
+  final double? perAccountAmount;
   final double totalInvestment;
   final bool canApply;
   final bool hasResults;
@@ -2459,6 +2771,7 @@ class _BottomBar extends StatelessWidget {
     required this.pauseRequested,
     required this.cancelRequested,
     required this.selectedCount,
+    required this.perAccountAmount,
     required this.totalInvestment,
     required this.canApply,
     required this.hasResults,
@@ -2479,7 +2792,7 @@ class _BottomBar extends StatelessWidget {
               child: OutlinedButton(
                 onPressed: pauseRequested ? null : onPause,
                 style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(46),
+                  minimumSize: const Size.fromHeight(50),
                 ),
                 child: Text(pauseRequested ? 'Pausing…' : 'Pause'),
               ),
@@ -2489,7 +2802,7 @@ class _BottomBar extends StatelessWidget {
               onPressed: cancelRequested ? null : onCancel,
               style: TextButton.styleFrom(
                 foregroundColor: context.appError,
-                minimumSize: const Size(0, 46),
+                minimumSize: const Size(44, 50),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
               ),
               child: Text(cancelRequested ? 'Stopping…' : 'Stop'),
@@ -2507,7 +2820,9 @@ class _BottomBar extends StatelessWidget {
               child: ElevatedButton(
                 onPressed: onResume,
                 style: ElevatedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
+                  minimumSize: const Size.fromHeight(50),
+                  backgroundColor: context.appButton,
+                  foregroundColor: context.appOnButton,
                 ),
                 child: const Text('Resume applying'),
               ),
@@ -2516,7 +2831,7 @@ class _BottomBar extends StatelessWidget {
             OutlinedButton(
               onPressed: cancelRequested ? null : onCancel,
               style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 48),
+                minimumSize: const Size(44, 50),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
               ),
               child: const Text('Stop'),
@@ -2526,72 +2841,96 @@ class _BottomBar extends StatelessWidget {
       );
     }
 
-    return BottomActionBar(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (selectedCount > 0) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '$selectedCount account${selectedCount == 1 ? '' : 's'} selected',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: context.appInkMuted,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '${_money(totalInvestment)} total',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: context.appInk,
-                  ),
-                ),
-              ],
+    final summaryColumn = selectedCount == 0
+        ? Text(
+            'No accounts selected',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: context.appInkMuted,
             ),
-            const SizedBox(height: 8),
-          ],
-          Row(
+          )
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (hasResults) ...[
-                OutlinedButton(
-                  onPressed: onClear,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 48),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                  ),
-                  child: const Text('Clear'),
+              Text(
+                perAccountAmount != null
+                    ? '$selectedCount ${selectedCount == 1 ? 'account' : 'accounts'} × ${_money(perAccountAmount!)}'
+                    : '$selectedCount ${selectedCount == 1 ? 'account' : 'accounts'}, different units',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.appInkMuted,
                 ),
-                const SizedBox(width: 10),
-              ],
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: canApply ? onApply : null,
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
-                    backgroundColor: canApply
-                        ? context.appAccent
-                        : context.appSurfaceAlt,
-                    foregroundColor: canApply
-                        ? Colors.white
-                        : context.appInkLight,
-                  ),
-                  child: Text(
-                    selectedCount == 0
-                        ? 'Select accounts to apply'
-                        : 'Apply · $selectedCount account${selectedCount == 1 ? '' : 's'}',
+              ),
+              const SizedBox(height: 2),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${_money(totalInvestment)} required',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                    color: context.appInk,
                   ),
                 ),
               ),
             ],
-          ),
+          );
+
+    final reviewButton = ElevatedButton(
+      onPressed: canApply ? onApply : null,
+      style: ElevatedButton.styleFrom(
+        minimumSize: const Size(104, 50),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+        backgroundColor: context.appButton,
+        foregroundColor: context.appOnButton,
+        disabledBackgroundColor: context.appSurfaceAlt,
+        disabledForegroundColor: context.appInkLight,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      child: const Text('Review'),
+    );
+
+    if (hasResults) {
+      return BottomActionBar(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            summaryColumn,
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                OutlinedButton(
+                  onPressed: onClear,
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(44, 50),
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                  ),
+                  child: const Text('Clear'),
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: reviewButton),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
+    return BottomActionBar(
+      child: Row(
+        children: [
+          Expanded(child: summaryColumn),
+          const SizedBox(width: 12),
+          reviewButton,
         ],
       ),
     );
@@ -2614,10 +2953,9 @@ class _ConfirmSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final maxHeight =
-        ((media.size.height - media.padding.top) * 0.9)
-            .clamp(200.0, media.size.height)
-            .toDouble();
+    final maxHeight = ((media.size.height - media.padding.top) * 0.9)
+        .clamp(200.0, media.size.height)
+        .toDouble();
     final kittas = accounts.map(kittaFor).toList();
     final totalUnits = kittas.fold<int>(0, (sum, k) => sum + k);
     final totalInvest = totalUnits * ipo.sharePrice;
@@ -2634,7 +2972,7 @@ class _ConfirmSheet extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           color: context.appSurface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
         ),
         child: SafeArea(
           top: false,
@@ -2655,7 +2993,7 @@ class _ConfirmSheet extends StatelessWidget {
                           'Confirm bulk apply',
                           style: TextStyle(
                             fontSize: 18,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w600,
                             color: context.appInk,
                           ),
                         ),
@@ -2663,17 +3001,18 @@ class _ConfirmSheet extends StatelessWidget {
                         Text(
                           'Applications are submitted one account at a time with a short pause between accounts.',
                           style: TextStyle(
-                            fontSize: 12,
-                            height: 1.35,
+                            fontSize: 13,
+                            height: 1.4,
                             color: context.appInkMuted,
                           ),
                         ),
                         const SizedBox(height: 16),
                         Container(
-                          padding: const EdgeInsets.all(14),
+                          padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
                             color: context.appSurfaceAlt,
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: context.appBorder),
                           ),
                           child: Column(
                             children: [
@@ -2727,8 +3066,8 @@ class _ConfirmSheet extends StatelessWidget {
                           Text(
                             'Custom per-account units are included in the total.',
                             style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
                               color: context.appAccent,
                             ),
                           ),
@@ -2740,7 +3079,7 @@ class _ConfirmSheet extends StatelessWidget {
                               child: OutlinedButton(
                                 onPressed: () => Navigator.pop(context, false),
                                 style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(46),
+                                  minimumSize: const Size.fromHeight(50),
                                 ),
                                 child: const Text('Cancel'),
                               ),
@@ -2750,7 +3089,9 @@ class _ConfirmSheet extends StatelessWidget {
                               child: ElevatedButton(
                                 onPressed: () => Navigator.pop(context, true),
                                 style: ElevatedButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(46),
+                                  minimumSize: const Size.fromHeight(50),
+                                  backgroundColor: context.appButton,
+                                  foregroundColor: context.appOnButton,
                                 ),
                                 child: const Text('Apply now'),
                               ),
@@ -2786,18 +3127,22 @@ class _ConfirmRow extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: TextStyle(fontSize: 13, color: context.appInkMuted),
-        ),
-        const SizedBox(width: 16),
         Expanded(
+          flex: 2,
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 13, color: context.appInkMuted),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          flex: 3,
           child: Text(
             value,
             textAlign: TextAlign.right,
             style: TextStyle(
               fontSize: bold ? 14 : 13,
-              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
               color: context.appInk,
             ),
           ),
@@ -2905,7 +3250,7 @@ class _KittaSheetState extends State<_KittaSheet> {
         child: Container(
           decoration: BoxDecoration(
             color: context.appSurface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
           ),
           child: SafeArea(
             top: false,
@@ -2926,7 +3271,7 @@ class _KittaSheetState extends State<_KittaSheet> {
                             widget.title,
                             style: TextStyle(
                               fontSize: 18,
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w600,
                               color: context.appInk,
                             ),
                             maxLines: 2,
@@ -2936,7 +3281,7 @@ class _KittaSheetState extends State<_KittaSheet> {
                           Text(
                             widget.subtitle,
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 13,
                               color: context.appInkMuted,
                             ),
                             maxLines: 1,
@@ -2950,7 +3295,7 @@ class _KittaSheetState extends State<_KittaSheet> {
                                 padding: const EdgeInsets.only(top: 6),
                                 child: _StepButton(
                                   icon: Icons.remove_rounded,
-                                  size: 44,
+                                  tooltip: 'Decrease units',
                                   onTap: _value > widget.minKitta
                                       ? () => _bump(-1)
                                       : null,
@@ -2968,8 +3313,8 @@ class _KittaSheetState extends State<_KittaSheet> {
                                     LengthLimitingTextInputFormatter(7),
                                   ],
                                   style: TextStyle(
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.w800,
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w700,
                                     color: context.appInk,
                                   ),
                                   decoration: InputDecoration(
@@ -2998,27 +3343,27 @@ class _KittaSheetState extends State<_KittaSheet> {
                                 padding: const EdgeInsets.only(top: 6),
                                 child: _StepButton(
                                   icon: Icons.add_rounded,
-                                  size: 44,
+                                  tooltip: 'Increase units',
                                   onTap: () => _bump(1),
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           Text(
                             _valid
                                 ? '${_money(_value * widget.sharePrice)} at ${_money(widget.sharePrice)} per unit'
                                 : 'Enter a valid number of units to continue.',
                             style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
                               color: _valid
                                   ? context.appInkMuted
                                   : context.appError,
                             ),
                           ),
                           if (widget.resetLabel != null) ...[
-                            const SizedBox(height: 2),
+                            const SizedBox(height: 4),
                             TextButton(
                               onPressed: () => Navigator.pop(
                                 context,
@@ -3031,7 +3376,7 @@ class _KittaSheetState extends State<_KittaSheet> {
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 4,
                                 ),
-                                minimumSize: const Size(0, 36),
+                                minimumSize: const Size(44, 44),
                               ),
                               child: Text(widget.resetLabel!),
                             ),
@@ -3043,7 +3388,7 @@ class _KittaSheetState extends State<_KittaSheet> {
                                 child: OutlinedButton(
                                   onPressed: () => Navigator.pop(context),
                                   style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size.fromHeight(46),
+                                    minimumSize: const Size.fromHeight(50),
                                   ),
                                   child: const Text('Cancel'),
                                 ),
@@ -3053,7 +3398,13 @@ class _KittaSheetState extends State<_KittaSheet> {
                                 child: ElevatedButton(
                                   onPressed: _valid ? _save : null,
                                   style: ElevatedButton.styleFrom(
-                                    minimumSize: const Size.fromHeight(46),
+                                    minimumSize: const Size.fromHeight(50),
+                                    backgroundColor: context.appButton,
+                                    foregroundColor: context.appOnButton,
+                                    disabledBackgroundColor:
+                                        context.appSurfaceAlt,
+                                    disabledForegroundColor:
+                                        context.appInkLight,
                                   ),
                                   child: const Text('Save'),
                                 ),

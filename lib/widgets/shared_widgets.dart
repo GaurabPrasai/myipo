@@ -243,11 +243,17 @@ class EmptyState extends StatelessWidget {
 // ── Flat divider ──────────────────────────────────────────────────────────────
 class FlatDivider extends StatelessWidget {
   final double indent;
-  const FlatDivider({super.key, this.indent = 0});
+  final double endIndent;
+  const FlatDivider({super.key, this.indent = 0, this.endIndent = 0});
 
   @override
-  Widget build(BuildContext context) =>
-      Divider(height: 1, thickness: 1, indent: indent, color: context.appBorder);
+  Widget build(BuildContext context) => Divider(
+    height: 1,
+    thickness: 1,
+    indent: indent,
+    endIndent: endIndent,
+    color: context.appBorder,
+  );
 }
 
 // ── App spinner ───────────────────────────────────────────────────────────────
@@ -1084,7 +1090,7 @@ class _AccountPickCard extends StatelessWidget {
                             fontSize: 13.5,
                             fontWeight: FontWeight.w600,
                             color: hasProblem
-                                ? context.appInk.withValues(alpha: 0.48)
+                                ? context.appInkMuted
                                 : context.appInk,
                           ),
                         ),

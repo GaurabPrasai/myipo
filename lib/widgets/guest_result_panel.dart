@@ -176,10 +176,10 @@ class GuestResultPanelState extends State<GuestResultPanel> {
       children: [
         // ── Saved BOIDs quick-copy strip ───────────────────────────────────
         SizedBox(
-          height: 38,
+          height: 44,
           child: ListView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
             children: [
               for (final entry in entries) ...[
                 _SavedBoidChip(
@@ -202,13 +202,13 @@ class GuestResultPanelState extends State<GuestResultPanel> {
                   'Save BOID',
                   style: TextStyle(
                     fontSize: 12,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     color: context.appAccent,
                   ),
                 ),
                 backgroundColor: context.appAccentLight,
                 side: BorderSide(
-                  color: context.appAccent.withValues(alpha: 0.3),
+                  color: context.appBorder,
                 ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
@@ -224,7 +224,7 @@ class GuestResultPanelState extends State<GuestResultPanel> {
         if (issueLabel != null && issueLabel.isNotEmpty) ...[
           const SizedBox(height: 8),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
@@ -275,7 +275,7 @@ class GuestResultPanelState extends State<GuestResultPanel> {
         if (!widget.hasVerifiedAccounts) ...[
           const SizedBox(height: 8),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
@@ -324,11 +324,11 @@ class GuestResultPanelState extends State<GuestResultPanel> {
         // ── Embedded Official CDSC Portal ──────────────────────────────────
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
             child: Container(
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: context.appBorder),
               ),
               clipBehavior: Clip.antiAlias,
@@ -480,7 +480,7 @@ class _AddGuestBoidSheetState extends State<_AddGuestBoidSheet> {
       child: Container(
         decoration: BoxDecoration(
           color: context.appSurface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
         ),
         child: SafeArea(
           top: false,
@@ -568,7 +568,7 @@ class _AddGuestBoidSheetState extends State<_AddGuestBoidSheet> {
                       minimumSize: const Size.fromHeight(48),
                     ),
                     child: _saving
-                        ? const AppSpinner(size: 16, color: Colors.white)
+                        ? AppSpinner(size: 16, color: context.appOnButton)
                         : const Text('Save BOID'),
                   ),
                 ),

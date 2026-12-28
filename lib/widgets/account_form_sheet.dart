@@ -308,396 +308,432 @@ class _AccountFormSheetState extends State<AccountFormSheet> {
           child: Container(
             decoration: BoxDecoration(
               color: context.appSurface,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(22),
+              ),
             ),
             child: SafeArea(
               top: false,
               child: Form(
-              key: _formKey,
-              autovalidateMode: _autoValidate
-                  ? AutovalidateMode.onUserInteraction
-                  : AutovalidateMode.disabled,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // ── Handle ──────────────────────────────────────────
-                    const BottomSheetHandle(),
+                key: _formKey,
+                autovalidateMode: _autoValidate
+                    ? AutovalidateMode.onUserInteraction
+                    : AutovalidateMode.disabled,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // ── Handle ────────────────────────────────────────
+                      const BottomSheetHandle(),
 
-                    // ── Header ──────────────────────────────────────────
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: context.appAccentLight,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Icon(
-                            Icons.shield_outlined,
-                            size: 20,
-                            color: context.appAccent,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _isEdit ? 'Edit Account' : 'Add Account',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.2,
-                                  color: context.appInk,
-                                ),
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                'Credentials are stored encrypted on this device and sent only to MeroShare.',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  height: 1.35,
-                                  color: context.appInkMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          onPressed: _saving ? null : () => Navigator.pop(context),
-                          icon: Icon(
-                            Icons.close_rounded,
-                            size: 20,
-                            color: context.appInkMuted,
-                          ),
-                          tooltip: 'Close',
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-
-                    // ── Profile ─────────────────────────────────────────
-                    const SectionHeader(title: 'Profile'),
-                    const SizedBox(height: 10),
-                    _Field(
-                      label: 'Full Name',
-                      controller: _name,
-                      hint: 'e.g. Ram Prasad Sharma',
-                      textCapitalization: TextCapitalization.words,
-                      textInputAction: TextInputAction.next,
-                      inputFormatters: [LengthLimitingTextInputFormatter(60)],
-                      validator: (v) {
-                        final value = (v ?? '').trim();
-                        if (value.isEmpty) return 'Name is required';
-                        if (value.length < 2) return 'Name is too short';
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    // ── DP picker ───────────────────────────────────────
-                    _FieldLabel(text: 'Depository Participant (DP)'),
-                    const SizedBox(height: 6),
-                    InkWell(
-                      key: _dpKey,
-                      onTap: _loadingCapitals ? null : _pickDp,
-                      borderRadius: BorderRadius.circular(12),
-                      child: InputDecorator(
-                        decoration: InputDecoration(
-                          errorText: (_dpError && _selectedDp == null)
-                              ? 'Select your DP'
-                              : null,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 13,
-                          ),
-                          suffixIcon: _loadingCapitals
-                              ? const Padding(
-                                  padding: EdgeInsets.all(12),
-                                  child: SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  ),
-                                )
-                              : Icon(
-                                  Icons.search_rounded,
-                                  size: 18,
-                                  color: context.appInkMuted,
-                                ),
-                        ),
-                        child: Text(
-                          _selectedDp?.displayLabel ?? 'Search and select your DP',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: _selectedDp == null
-                                ? context.appInkLight
-                                : context.appInk,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-
-                    // ── Credentials ─────────────────────────────────────
-                    const SectionHeader(title: 'MeroShare credentials'),
-                    const SizedBox(height: 10),
-                    _Field(
-                      label: 'MeroShare Username',
-                      controller: _username,
-                      hint: 'Your MeroShare login username',
-                      textInputAction: TextInputAction.next,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.deny(RegExp(r'\s')),
-                        LengthLimitingTextInputFormatter(40),
-                      ],
-                      validator: (v) {
-                        final value = (v ?? '').trim();
-                        if (value.isEmpty) return 'Username is required';
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    // ── Password ────────────────────────────────────────
-                    _FieldLabel(text: 'MeroShare Password'),
-                    const SizedBox(height: 6),
-                    TextFormField(
-                      controller: _password,
-                      obscureText: !_showPassword,
-                      textInputAction: TextInputAction.next,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      style: TextStyle(fontSize: 14, color: context.appInk),
-                      decoration: InputDecoration(
-                        hintText: 'MeroShare login password',
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            _showPassword
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined,
-                            size: 18,
-                            color: context.appInkMuted,
-                          ),
-                          onPressed: _togglePasswordVisibility,
-                        ),
-                      ),
-                      validator: (v) {
-                        final value = v ?? '';
-                        if (value.isEmpty) return 'Password is required';
-                        if (value.length < 4) return 'Password is too short';
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    // ── BOID (optional, auto-fetched on verify) ─────────
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: _FieldLabel(text: 'BOID Number (optional)'),
-                        ),
-                        AnimatedDefaultTextStyle(
-                          duration: const Duration(milliseconds: 150),
-                          style: AppTheme.sans(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: _boid.text.length == 8
-                                ? context.appSuccess
-                                : context.appInkLight,
-                          ),
-                          child: Text('${_boid.text.length}/8'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    TextFormField(
-                      controller: _boid,
-                      keyboardType: TextInputType.number,
-                      textInputAction: TextInputAction.next,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(8),
-                      ],
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: context.appInk,
-                        fontFamily: 'monospace',
-                        letterSpacing: 1.5,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: 'Fetched from MeroShare on verify',
-                        hintStyle: AppTheme.sans(
-                          fontSize: 14,
-                          color: context.appInkLight,
-                          letterSpacing: 0,
-                        ),
-                        counterText: '',
-                      ),
-                      validator: (v) {
-                        final value = (v ?? '').trim();
-                        if (value.isEmpty) return null; // fetched on verify
-                        if (!Account.isValidBoid(value)) {
-                          return 'BOID must be exactly 8 digits';
-                        }
-                        return null;
-                      },
-                    ),
-                    if (Account.isValidDemat(_demat)) ...[
-                      const SizedBox(height: 8),
+                      // ── Header ────────────────────────────────────────
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(
-                            Icons.verified_user_outlined,
-                            size: 14,
-                            color: context.appSuccess,
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: context.appSurfaceAlt,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(
+                              Icons.shield_outlined,
+                              size: 20,
+                              color: context.appAccent,
+                            ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 12),
                           Expanded(
-                            child: Text(
-                              'DEMAT ending ${_demat.substring(_demat.length - 4)} · verified',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: context.appSuccess,
-                                fontWeight: FontWeight.w500,
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _isEdit ? 'Edit account' : 'Add account',
+                                  style: TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: -0.3,
+                                    color: context.appInk,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  'Credentials are stored encrypted on this device and sent only to MeroShare.',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    height: 1.35,
+                                    color: context.appInkMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            onPressed: _saving
+                                ? null
+                                : () => Navigator.pop(context),
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 20,
+                              color: context.appInkMuted,
+                            ),
+                            tooltip: 'Close',
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
                             ),
                           ),
                         ],
                       ),
-                    ],
-                    const SizedBox(height: 12),
+                      const SizedBox(height: 18),
 
-                    // ── CRN ─────────────────────────────────────────────
-                    _Field(
-                      label: 'CRN',
-                      controller: _crn,
-                      hint: 'MeroShare CRN',
-                      keyboardType: TextInputType.text,
-                      textInputAction: TextInputAction.next,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9-]')),
-                        LengthLimitingTextInputFormatter(24),
-                      ],
-                      validator: (v) {
-                        final value = (v ?? '').trim();
-                        if (value.isEmpty) return 'CRN is required';
-                        if (value.length < 3) return 'CRN looks too short';
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 12),
-
-                    // ── PIN ─────────────────────────────────────────────
-                    _FieldLabel(text: 'MeroShare PIN'),
-                    const SizedBox(height: 6),
-                    TextFormField(
-                      controller: _pin,
-                      obscureText: !_showPin,
-                      keyboardType: TextInputType.number,
-                      textInputAction: TextInputAction.done,
-                      onFieldSubmitted: (_) {
-                        if (!_saving) _save();
-                      },
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(8),
-                      ],
-                      style: TextStyle(fontSize: 14, color: context.appInk),
-                      decoration: InputDecoration(
-                        hintText: 'Your transaction PIN',
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            _showPin
-                                ? Icons.visibility_off_outlined
-                                : Icons.visibility_outlined,
-                            size: 18,
-                            color: context.appInkMuted,
-                          ),
-                          onPressed: _togglePinVisibility,
-                        ),
+                      // ── Profile ───────────────────────────────────────
+                      const SectionHeader(title: 'Profile'),
+                      const SizedBox(height: 10),
+                      _Field(
+                        label: 'Full name',
+                        controller: _name,
+                        hint: 'e.g. Ram Prasad Sharma',
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.next,
+                        inputFormatters: [LengthLimitingTextInputFormatter(60)],
+                        validator: (v) {
+                          final value = (v ?? '').trim();
+                          if (value.isEmpty) return 'Name is required';
+                          if (value.length < 2) return 'Name is too short';
+                          return null;
+                        },
                       ),
-                      validator: (v) {
-                        final value = v ?? '';
-                        if (value.isEmpty) return 'PIN is required';
-                        if (value.length < 4) {
-                          return 'PIN must be at least 4 digits';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 20),
-
-                    // ── Security ────────────────────────────────────────
-                    const SectionHeader(title: 'Security'),
-                    const SizedBox(height: 10),
-                    NoticeBanner(
-                      icon: Icons.verified_user_outlined,
-                      message:
-                          'Verification signs in to MeroShare before saving. Any expired credentials are flagged on the account so you can fix them before applying.',
-                    ),
-
-                    if (_error != null) ...[
                       const SizedBox(height: 12),
-                      NoticeBanner(
-                        icon: Icons.error_outline_rounded,
-                        color: context.appError,
-                        background: context.appErrorLight,
-                        message: _error!,
+
+                      // ── DP picker ─────────────────────────────────────
+                      const _FieldLabel(text: 'Depository participant (DP)'),
+                      const SizedBox(height: 6),
+                      InkWell(
+                        key: _dpKey,
+                        onTap: _loadingCapitals ? null : _pickDp,
+                        borderRadius: BorderRadius.circular(14),
+                        child: InputDecorator(
+                          decoration: InputDecoration(
+                            errorText: (_dpError && _selectedDp == null)
+                                ? 'Select your DP'
+                                : null,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 14,
+                            ),
+                            suffixIcon: _loadingCapitals
+                                ? const Padding(
+                                    padding: EdgeInsets.all(14),
+                                    child: AppSpinner(size: 16),
+                                  )
+                                : Icon(
+                                    Icons.search_rounded,
+                                    size: 18,
+                                    color: context.appInkMuted,
+                                  ),
+                          ),
+                          child: Text(
+                            _selectedDp?.displayLabel ??
+                                'Search and select your DP',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: _selectedDp == null
+                                  ? context.appInkLight
+                                  : context.appInk,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+
+                      // ── Credentials ───────────────────────────────────
+                      const SectionHeader(title: 'MeroShare credentials'),
+                      const SizedBox(height: 10),
+                      _Field(
+                        label: 'MeroShare username',
+                        controller: _username,
+                        hint: 'Your MeroShare login username',
+                        textInputAction: TextInputAction.next,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.deny(RegExp(r'\s')),
+                          LengthLimitingTextInputFormatter(40),
+                        ],
+                        validator: (v) {
+                          final value = (v ?? '').trim();
+                          if (value.isEmpty) return 'Username is required';
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+
+                      // ── Password ──────────────────────────────────────
+                      const _FieldLabel(text: 'MeroShare password'),
+                      const SizedBox(height: 6),
+                      TextFormField(
+                        controller: _password,
+                        obscureText: !_showPassword,
+                        textInputAction: TextInputAction.next,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        style: TextStyle(fontSize: 14, color: context.appInk),
+                        decoration: InputDecoration(
+                          hintText: 'MeroShare login password',
+                          suffixIcon: IconButton(
+                            tooltip: _showPassword
+                                ? 'Hide password'
+                                : 'Show password',
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            icon: Icon(
+                              _showPassword
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 18,
+                              color: context.appInkMuted,
+                            ),
+                            onPressed: _togglePasswordVisibility,
+                          ),
+                        ),
+                        validator: (v) {
+                          final value = v ?? '';
+                          if (value.isEmpty) return 'Password is required';
+                          if (value.length < 4) return 'Password is too short';
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+
+                      // ── BOID (optional, auto-fetched on verify) ───────
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: _FieldLabel(text: 'BOID number (optional)'),
+                          ),
+                          const SizedBox(width: 8),
+                          AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 150),
+                            style: AppTheme.sans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: _boid.text.length == 8
+                                  ? context.appSuccess
+                                  : context.appInkLight,
+                            ),
+                            child: Text('${_boid.text.length}/8'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      TextFormField(
+                        controller: _boid,
+                        keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.next,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(8),
+                        ],
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: context.appInk,
+                          fontFamily: 'monospace',
+                          letterSpacing: 1.5,
+                        ),
+                        decoration: InputDecoration(
+                          hintText: 'Fetched from MeroShare on verify',
+                          hintStyle: AppTheme.sans(
+                            fontSize: 14,
+                            color: context.appInkLight,
+                            letterSpacing: 0,
+                          ),
+                          counterText: '',
+                        ),
+                        validator: (v) {
+                          final value = (v ?? '').trim();
+                          if (value.isEmpty) return null; // fetched on verify
+                          if (!Account.isValidBoid(value)) {
+                            return 'BOID must be exactly 8 digits';
+                          }
+                          return null;
+                        },
+                      ),
+                      if (Account.isValidDemat(_demat)) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.verified_user_outlined,
+                              size: 14,
+                              color: context.appSuccess,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'DEMAT ending ${_demat.substring(_demat.length - 4)} · verified',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: context.appSuccess,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+
+                      // ── CRN ───────────────────────────────────────────
+                      _Field(
+                        label: 'CRN',
+                        controller: _crn,
+                        hint: 'MeroShare CRN',
+                        keyboardType: TextInputType.text,
+                        textInputAction: TextInputAction.next,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(
+                            RegExp(r'[a-zA-Z0-9-]'),
+                          ),
+                          LengthLimitingTextInputFormatter(24),
+                        ],
+                        validator: (v) {
+                          final value = (v ?? '').trim();
+                          if (value.isEmpty) return 'CRN is required';
+                          if (value.length < 3) return 'CRN looks too short';
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+
+                      // ── PIN ───────────────────────────────────────────
+                      const _FieldLabel(text: 'MeroShare PIN'),
+                      const SizedBox(height: 6),
+                      TextFormField(
+                        controller: _pin,
+                        obscureText: !_showPin,
+                        keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.done,
+                        onFieldSubmitted: (_) {
+                          if (!_saving) _save();
+                        },
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(8),
+                        ],
+                        style: TextStyle(fontSize: 14, color: context.appInk),
+                        decoration: InputDecoration(
+                          hintText: 'Your transaction PIN',
+                          suffixIcon: IconButton(
+                            tooltip: _showPin ? 'Hide PIN' : 'Show PIN',
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            icon: Icon(
+                              _showPin
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 18,
+                              color: context.appInkMuted,
+                            ),
+                            onPressed: _togglePinVisibility,
+                          ),
+                        ),
+                        validator: (v) {
+                          final value = v ?? '';
+                          if (value.isEmpty) return 'PIN is required';
+                          if (value.length < 4) {
+                            return 'PIN must be at least 4 digits';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 20),
+
+                      // ── Security ──────────────────────────────────────
+                      const SectionHeader(title: 'Security'),
+                      const SizedBox(height: 10),
+                      const NoticeBanner(
+                        icon: Icons.verified_user_outlined,
+                        message:
+                            'Verification signs in to MeroShare before saving. Any expired credentials are flagged on the account so you can fix them before applying.',
+                      ),
+
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        NoticeBanner(
+                          icon: Icons.error_outline_rounded,
+                          color: context.appError,
+                          background: context.appErrorLight,
+                          message: _error!,
+                        ),
+                      ],
+                      const SizedBox(height: 18),
+
+                      // ── Save button ───────────────────────────────────
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: _saving ? null : _save,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: context.appButton,
+                            foregroundColor: context.appOnButton,
+                            disabledBackgroundColor: context.appButton
+                                .withValues(alpha: 0.78),
+                            disabledForegroundColor: context.appOnButton,
+                            elevation: 0,
+                            shadowColor: Colors.transparent,
+                            minimumSize: const Size.fromHeight(50),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: _saving
+                              ? Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        strokeCap: StrokeCap.round,
+                                        color: context.appOnButton,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      child: Text(
+                                        _status ?? 'Verifying…',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : Text(
+                                  _isEdit
+                                      ? 'Verify and save changes'
+                                      : 'Verify and add account',
+                                ),
+                        ),
                       ),
                     ],
-                    const SizedBox(height: 18),
-
-                    // ── Save button ─────────────────────────────────────
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: _saving ? null : _save,
-                        style: ElevatedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(48),
-                        ),
-                        child: _saving
-                            ? Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Text(_status ?? 'Verifying…'),
-                                ],
-                              )
-                            : Text(
-                                _isEdit
-                                    ? 'Verify & Save Changes'
-                                    : 'Verify & Add Account',
-                              ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
         ),
       ),
     );
@@ -748,7 +784,7 @@ class _DpPickerSheetState extends State<_DpPickerSheet> {
         height: height,
         decoration: BoxDecoration(
           color: context.appSurface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
         ),
         child: SafeArea(
           top: false,
@@ -763,13 +799,14 @@ class _DpPickerSheetState extends State<_DpPickerSheet> {
                       child: Text(
                         'Select DP',
                         style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.2,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.3,
                           color: context.appInk,
                         ),
                       ),
                     ),
+                    const SizedBox(width: 8),
                     TagChip(
                       label: '${filtered.length} of ${widget.capitals.length}',
                       icon: Icons.account_balance_outlined,
@@ -780,7 +817,7 @@ class _DpPickerSheetState extends State<_DpPickerSheet> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 child: TextField(
                   controller: _search,
                   autofocus: true,
@@ -795,6 +832,11 @@ class _DpPickerSheetState extends State<_DpPickerSheet> {
                     suffixIcon: _query.isEmpty
                         ? null
                         : IconButton(
+                            tooltip: 'Clear search',
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
                             icon: Icon(
                               Icons.close_rounded,
                               size: 18,
@@ -819,96 +861,94 @@ class _DpPickerSheetState extends State<_DpPickerSheet> {
                             : 'Try a different bank, capital name, code or DP ID.',
                       )
                     : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+                        padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
                         itemCount: filtered.length,
                         separatorBuilder: (_, _) => const SizedBox(height: 8),
                         itemBuilder: (context, i) {
                           final c = filtered[i];
                           final isSelected = widget.selected?.id == c.id &&
                               widget.selected?.code == c.code;
-                          return Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              onTap: () => Navigator.pop(context, c),
-                              borderRadius: BorderRadius.circular(12),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: isSelected
-                                      ? context.appAccentLight
-                                      : context.appSurface,
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: isSelected
-                                        ? context.appAccent.withValues(alpha: 0.35)
-                                        : context.appBorder,
+                          final br = BorderRadius.circular(16);
+                          return Container(
+                            constraints: const BoxConstraints(minHeight: 56),
+                            decoration: BoxDecoration(
+                              color: context.appSurface,
+                              borderRadius: br,
+                              border: Border.all(
+                                color: isSelected
+                                    ? context.appSelected
+                                    : context.appBorder,
+                                width: isSelected ? 1.4 : 1,
+                              ),
+                            ),
+                            child: Material(
+                              color: Colors.transparent,
+                              borderRadius: br,
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => Navigator.pop(context, c),
+                                borderRadius: br,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
                                   ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 34,
-                                      height: 34,
-                                      decoration: BoxDecoration(
-                                        color: isSelected
-                                            ? context.appAccent.withValues(alpha: 0.14)
-                                            : context.appSurfaceAlt,
-                                        borderRadius: BorderRadius.circular(10),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 38,
+                                        height: 38,
+                                        decoration: BoxDecoration(
+                                          color: context.appSurfaceAlt,
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                        child: Icon(
+                                          Icons.account_balance_outlined,
+                                          size: 18,
+                                          color: isSelected
+                                              ? context.appAccent
+                                              : context.appInkMuted,
+                                        ),
                                       ),
-                                      child: Icon(
-                                        Icons.account_balance_outlined,
-                                        size: 17,
-                                        color: isSelected
-                                            ? context.appAccent
-                                            : context.appInkMuted,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            c.name,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
-                                              color: isSelected
-                                                  ? context.appAccent
-                                                  : context.appInk,
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              c.name,
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: context.appInk,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            [
-                                              if (c.code.isNotEmpty) c.code,
-                                              'ID ${c.id}',
-                                            ].join('  ·  '),
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: context.appInkMuted,
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              [
+                                                if (c.code.isNotEmpty) c.code,
+                                                'ID ${c.id}',
+                                              ].join(' · '),
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: context.appInkMuted,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    if (isSelected) ...[
-                                      const SizedBox(width: 8),
-                                      Icon(
-                                        Icons.check_circle_rounded,
-                                        size: 18,
-                                        color: context.appAccent,
-                                      ),
+                                      if (isSelected) ...[
+                                        const SizedBox(width: 8),
+                                        const CheckMark(selected: true),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),

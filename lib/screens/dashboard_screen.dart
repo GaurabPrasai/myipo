@@ -2,23 +2,22 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../app_tabs.dart';
 import '../models/account.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
-import '../screens/calendar_screen.dart';
-import '../screens/portfolio_screen.dart';
 import '../services/feed_service.dart';
 import '../services/ipo_api_service.dart';
 import '../services/notification_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/portfolio_math.dart';
+import '../widgets/app_header.dart';
 import '../widgets/shared_widgets.dart';
 
 final NumberFormat _dashMoneyFmt = NumberFormat('#,##0.00', 'en_US');
 final NumberFormat _dashIntFmt = NumberFormat('#,##0', 'en_US');
-final DateFormat _dashHeaderDateFmt = DateFormat('EEE, MMM d');
-final DateFormat _dashShortDateFmt = DateFormat('MMM d');
+final DateFormat _dashShortDateFmt = DateFormat('d MMM');
 
 class DashboardScreen extends StatefulWidget {
   final StorageService storage;
@@ -285,89 +284,50 @@ class _DashboardScreenState extends State<DashboardScreen>
     final hasContent =
         openIpos.isNotEmpty || upcomingIpos.isNotEmpty || resultIpos.isNotEmpty;
     final account = _apiAccount;
+    final accountsCount = widget.storage.getAccounts().length;
     final trades = _trades;
     final summary = summarizePortfolio(trades);
-    final fmtMoney = _dashMoneyFmt;
 
     return Scaffold(
       backgroundColor: context.appBg,
+      appBar: AppHeader(storage: widget.storage),
       body: RefreshIndicator(
         onRefresh: () => _fetch(isRefresh: true),
         color: context.appAccent,
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            // ── Editorial header ────────────────────────────────────────────
-            SliverAppBar(
-              pinned: true,
-              floating: false,
-              snap: false,
-              scrolledUnderElevation: 0,
-              backgroundColor: context.appBg,
-              surfaceTintColor: Colors.transparent,
-              toolbarHeight: 64,
-              titleSpacing: 20,
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _dashHeaderDateFmt.format(now).toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.0,
-                      color: context.appInkMuted,
-                    ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              sliver: SliverToBoxAdapter(
+                child: PageTitle(
+                  title: 'Your IPO workspace',
+                  subtitle: _workspaceSubtitle(
+                    loading: _initialLoad,
+                    openCount: openIpos.length,
+                    resultCount: resultIpos.length,
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Overview',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.4,
-                      color: context.appInk,
-                      height: 1.1,
+                  trailing: IconButton(
+                    tooltip: 'Refresh',
+                    onPressed:
+                        _refreshing ? null : () => _fetch(isRefresh: true),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(44, 44),
+                      fixedSize: const Size(44, 44),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                  ),
-                ],
-              ),
-              actions: [
-                IconButton(
-                  tooltip: 'NEPSE Calendar',
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => CalendarScreen(storage: widget.storage),
-                    ),
-                  ),
-                  icon: Icon(
-                    Icons.calendar_month_outlined,
-                    color: context.appInkMuted,
-                    size: 21,
+                    icon: _refreshing
+                        ? AppSpinner(size: 18, color: context.appAccent)
+                        : Icon(
+                            Icons.refresh_rounded,
+                            size: 20,
+                            color: context.appInkMuted,
+                          ),
                   ),
                 ),
-                if (_refreshing)
-                  Center(
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 20),
-                      child: AppSpinner(size: 18, color: context.appAccent),
-                    ),
-                  )
-                else
-                  IconButton(
-                    tooltip: 'Refresh',
-                    onPressed: () => _fetch(isRefresh: true),
-                    icon: Icon(
-                      Icons.refresh_rounded,
-                      color: context.appInkMuted,
-                      size: 21,
-                    ),
-                  ),
-              ],
+              ),
             ),
-
             if (_initialLoad)
               const SliverToBoxAdapter(child: _SkeletonLoader())
             else if (_error != null && !hasContent)
@@ -380,31 +340,32 @@ class _DashboardScreenState extends State<DashboardScreen>
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
                 sliver: SliverList(
                   delegate: SliverChildListDelegate([
                     if (account == null) ...[
                       NoticeBanner(
                         icon: Icons.person_add_alt_1_rounded,
-                        title: widget.storage.getAccounts().isNotEmpty
+                        title: accountsCount > 0
                             ? 'Verify your MeroShare account to see live IPOs'
                             : 'Add a MeroShare account to see live IPOs',
                         action: TextButton(
-                          onPressed: () => widget.onNavigate(3),
+                          onPressed: () => widget.onNavigate(AppTab.accounts),
                           style: TextButton.styleFrom(
                             foregroundColor: context.appAccent,
-                            minimumSize: const Size(48, 48),
+                            minimumSize: const Size(44, 44),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
                               vertical: 8,
                             ),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             textStyle: AppTheme.sans(
                               fontSize: 12,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                           child: Text(
-                            widget.storage.getAccounts().isNotEmpty
+                            accountsCount > 0
                                 ? 'Verify account'
                                 : 'Add account',
                           ),
@@ -425,14 +386,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                               : () => _fetch(isRefresh: true),
                           style: TextButton.styleFrom(
                             foregroundColor: context.appError,
-                            minimumSize: const Size(48, 48),
+                            minimumSize: const Size(44, 44),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
                               vertical: 8,
                             ),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             textStyle: AppTheme.sans(
                               fontSize: 12,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                           child: const Text('Retry'),
@@ -445,29 +407,35 @@ class _DashboardScreenState extends State<DashboardScreen>
                     _PortfolioHeroCard(
                       realizedProfit: summary.realizedProfit,
                       roiPercent: summary.realizedRoiPercent,
+                      accountsCount: accountsCount,
                       soldCount: summary.soldTradeCount,
                       totalCount: summary.totalTradeCount,
-                      fmtMoney: fmtMoney,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              PortfolioScreen(storage: widget.storage),
-                        ),
-                      ),
+                      onTap: () => widget.onNavigate(AppTab.portfolio),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 12),
 
-                    // ── Open IPOs ──────────────────────────────────────────
+                    // ── Quick action cards ──────────────────────────────────
+                    _QuickActionsRow(
+                      resultCount: resultIpos.length,
+                      onBulkApply: () => widget.onNavigate(AppTab.apply),
+                      onCheckResult: () => widget.onOpenResult(null),
+                    ),
+                    SizedBox(height: openIpos.isNotEmpty ? 12 : 24),
+
+                    // ── Open for application ────────────────────────────────
                     SectionHeader(
-                      title: 'Open IPOs',
+                      title: 'Open for application',
                       trailing: openIpos.isEmpty
                           ? null
-                          : _CountPill(count: openIpos.length),
+                          : _ViewAllLink(
+                              onTap: () => widget.onNavigate(AppTab.apply),
+                            ),
                     ),
-                    const SizedBox(height: 10),
+                    SizedBox(height: openIpos.isNotEmpty ? 2 : 10),
                     if (openIpos.isEmpty)
-                      _EmptyPanel(
+                      SurfaceCard(
+                        radius: 18,
+                        padding: EdgeInsets.zero,
                         child: EmptyState(
                           compact: true,
                           icon: Icons.inbox_rounded,
@@ -478,35 +446,33 @@ class _DashboardScreenState extends State<DashboardScreen>
                         ),
                       )
                     else
-                      ...openIpos.map(
-                        (ipo) => Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: _IpoCard(
-                            ipo: ipo,
-                            onTap: () => widget.onOpenIpo(ipo),
-                          ),
-                        ),
+                      _GroupedRowsCard(
+                        children: [
+                          for (final ipo in openIpos)
+                            _OpenIpoRow(
+                              ipo: ipo,
+                              now: now,
+                              onTap: () => widget.onOpenIpo(ipo),
+                            ),
+                        ],
                       ),
-                    const SizedBox(height: 24),
 
+                    // ── Upcoming ────────────────────────────────────────────
                     if (upcomingIpos.isNotEmpty) ...[
-                      SectionHeader(
-                        title: 'Upcoming',
-                        trailing: _CountPill(count: upcomingIpos.length),
-                      ),
+                      const SizedBox(height: 24),
+                      const SectionHeader(title: 'Upcoming'),
                       const SizedBox(height: 10),
-                      ...(_showAllUpcoming
+                      _GroupedRowsCard(
+                        children: [
+                          for (final ipo in (_showAllUpcoming
                               ? upcomingIpos
-                              : upcomingIpos.take(4))
-                          .map(
-                        (ipo) => Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: _UpcomingIpoCard(ipo: ipo),
-                        ),
+                              : upcomingIpos.take(4)))
+                            _UpcomingIpoRow(ipo: ipo),
+                        ],
                       ),
                       if (upcomingIpos.length > 4)
                         Padding(
-                          padding: const EdgeInsets.only(top: 2),
+                          padding: const EdgeInsets.only(top: 4),
                           child: Center(
                             child: TextButton(
                               onPressed: () => setState(
@@ -518,19 +484,16 @@ class _DashboardScreenState extends State<DashboardScreen>
                             ),
                           ),
                         ),
-                      const SizedBox(height: 24),
                     ],
 
-                    // ── Results ────────────────────────────────────────────
-                    SectionHeader(
-                      title: 'Results',
-                      trailing: resultIpos.isEmpty
-                          ? null
-                          : _CountPill(count: resultIpos.length),
-                    ),
+                    // ── Results ─────────────────────────────────────────────
+                    const SizedBox(height: 24),
+                    const SectionHeader(title: 'Results'),
                     const SizedBox(height: 10),
                     if (resultIpos.isEmpty)
-                      const _EmptyPanel(
+                      const SurfaceCard(
+                        radius: 18,
+                        padding: EdgeInsets.zero,
                         child: EmptyState(
                           compact: true,
                           icon: Icons.fact_check_outlined,
@@ -540,25 +503,25 @@ class _DashboardScreenState extends State<DashboardScreen>
                         ),
                       )
                     else
-                      ...resultIpos.take(4).map(
-                        (ipo) => Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: _ResultCard(
-                            ipo: ipo,
-                            onTap: () => widget.onOpenResult(ipo),
-                          ),
-                        ),
+                      _GroupedRowsCard(
+                        children: [
+                          for (final ipo in resultIpos.take(4))
+                            _ResultIpoRow(
+                              ipo: ipo,
+                              onTap: () => widget.onOpenResult(ipo),
+                            ),
+                        ],
                       ),
 
                     if (resultIpos.length > 4)
                       Padding(
-                        padding: const EdgeInsets.only(top: 2),
+                        padding: const EdgeInsets.only(top: 4),
                         child: Center(
                           child: TextButton.icon(
                             onPressed: () => widget.onOpenResult(null),
                             icon: const Icon(
                               Icons.arrow_forward_rounded,
-                              size: 15,
+                              size: 16,
                             ),
                             label: Text(
                               'View all ${resultIpos.length} results',
@@ -577,256 +540,199 @@ class _DashboardScreenState extends State<DashboardScreen>
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-String _symbolFor(Ipo ipo) {
-  final sym = ipo.symbol.trim();
-  if (sym.isNotEmpty) {
-    return (sym.length > 4 ? sym.substring(0, 4) : sym).toUpperCase();
+String _workspaceSubtitle({
+  required bool loading,
+  required int openCount,
+  required int resultCount,
+}) {
+  if (loading) return 'Checking for open IPOs...';
+  final openPart = openCount == 1
+      ? '1 IPO is open'
+      : '$openCount IPOs are open';
+  final resultPart = resultCount == 1
+      ? '1 result is out'
+      : '$resultCount results are out';
+  if (openCount > 0 && resultCount > 0) {
+    return '$openPart and $resultPart.';
   }
-  final words = ipo.companyName
-      .trim()
-      .split(RegExp(r'\s+'))
-      .where((w) => w.isNotEmpty)
-      .toList();
-  if (words.isEmpty) return '?';
-  if (words.length == 1) {
-    final w = words.first;
-    return (w.length > 4 ? w.substring(0, 4) : w).toUpperCase();
-  }
-  return words.take(4).map((w) => w[0]).join().toUpperCase();
+  if (openCount > 0) return '$openPart.';
+  if (resultCount > 0) return '$resultPart.';
+  return 'No IPOs are open right now.';
 }
 
 String _cleanName(String name) =>
     name.trim().replaceAll(RegExp(r'\s+'), ' ');
 
-String _formatPrice(double value) {
-  if (value == value.roundToDouble()) return value.toStringAsFixed(0);
-  return value.toStringAsFixed(2);
+String _formatMoney(double amount) {
+  if (amount.abs() < 0.005) return 'Rs 0';
+  final isNegative = amount < 0;
+  final abs = amount.abs();
+  final isWhole = (abs - abs.roundToDouble()).abs() < 0.005;
+  final formatted = isWhole
+      ? _dashIntFmt.format(abs.round())
+      : _dashMoneyFmt.format(abs);
+  return '${isNegative ? '-' : ''}Rs $formatted';
+}
+
+String _formatSignedPercent(double percent) {
+  if (percent.abs() < 0.05) return '+0.0%';
+  final sign = percent > 0 ? '+' : '-';
+  return '$sign${percent.abs().toStringAsFixed(1)}%';
 }
 
 // ── Components ────────────────────────────────────────────────────────────────
 class _PortfolioHeroCard extends StatelessWidget {
   final double realizedProfit;
   final double roiPercent;
+  final int accountsCount;
   final int soldCount;
   final int totalCount;
-  final NumberFormat fmtMoney;
   final VoidCallback onTap;
 
   const _PortfolioHeroCard({
     required this.realizedProfit,
     required this.roiPercent,
+    required this.accountsCount,
     required this.soldCount,
     required this.totalCount,
-    required this.fmtMoney,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final holdings = totalCount - soldCount;
-    final profitColor = realizedProfit > 0
-        ? context.appSuccess
-        : realizedProfit < 0
-            ? context.appError
-            : context.appInk;
-    final roiType = roiPercent > 0
-        ? StatusType.success
-        : roiPercent < 0
-            ? StatusType.error
-            : StatusType.neutral;
-    final profitText =
-        '${realizedProfit < 0 ? '-' : ''}Rs. ${fmtMoney.format(realizedProfit.abs())}';
+    final holdingCount = totalCount - soldCount;
+    final hasTrades = totalCount > 0;
+    final hasSold = soldCount > 0;
+    final isLoss = realizedProfit < -0.005 || roiPercent < -0.05;
+    final amountText = hasTrades ? _formatMoney(realizedProfit) : 'Rs 0';
 
-    return Container(
-      decoration: BoxDecoration(
-        gradient: context.appHeroGradient,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: context.appBorder),
-        boxShadow: context.appCardShadow,
-      ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(20),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: totalCount == 0
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            'PORTFOLIO',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.15,
-                              color: context.appInkMuted,
-                            ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            'Add trade',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: context.appAccent,
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 16,
-                            color: context.appAccent,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Track your allotments',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                          color: context.appInk,
-                          height: 1.2,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Add allotted shares to see your profit.',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          height: 1.4,
-                          color: context.appInkMuted,
-                        ),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            'PORTFOLIO',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.15,
-                              color: context.appInkMuted,
-                            ),
-                          ),
-                          const Spacer(),
-                          Text(
-                            'Details',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: context.appAccent,
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 16,
-                            color: context.appAccent,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      Text(
-                        'Realized P&L',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: context.appInkMuted,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        profitText,
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.6,
-                          color: profitColor,
-                          height: 1.1,
-                        ),
-                      ),
-                      if (soldCount > 0) ...[
-                        const SizedBox(height: 12),
-                        StatusBadge(
-                          label:
-                              'ROI ${roiPercent >= 0 ? '+' : ''}${roiPercent.toStringAsFixed(2)}%',
-                          type: roiType,
-                          icon: roiPercent < 0
-                              ? Icons.trending_down_rounded
-                              : Icons.trending_up_rounded,
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      Container(height: 1, color: context.appBorder),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _HeroStat(
-                              label: 'Holdings',
-                              value: '$holdings',
-                            ),
-                          ),
-                          const _HeroDivider(),
-                          Expanded(
-                            child: _HeroStat(label: 'Sold', value: '$soldCount'),
-                          ),
-                          const _HeroDivider(),
-                          Expanded(
-                            child: _HeroStat(
-                              label: 'Trades',
-                              value: '$totalCount',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+    return HeroCard(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Total profit',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w400,
+              color: context.appHeroMuted,
+              height: 1.25,
+            ),
           ),
-        ),
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      amountText,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.6,
+                        height: 1.12,
+                        color: context.appHeroInk,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (hasSold) ...[
+                const SizedBox(width: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isLoss
+                        ? context.appHeroInk.withValues(alpha: 0.16)
+                        : context.appLime,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    _formatSignedPercent(roiPercent),
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: isLoss ? context.appHeroInk : context.appOnLime,
+                      height: 1.15,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (!hasTrades) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Add allotted shares to see your profit.',
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.35,
+                color: context.appHeroMuted,
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          Container(
+            height: 1,
+            color: context.appHeroInk.withValues(alpha: 0.14),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 20,
+            runSpacing: 8,
+            children: [
+              _HeroCount(value: '$accountsCount', label: 'Accounts'),
+              _HeroCount(value: '$holdingCount', label: 'Holding'),
+              _HeroCount(value: '$soldCount', label: 'Sold'),
+            ],
+          ),
+        ],
       ),
     );
   }
 }
 
-class _HeroStat extends StatelessWidget {
-  final String label;
+class _HeroCount extends StatelessWidget {
   final String value;
-  const _HeroStat({required this.label, required this.value});
+  final String label;
+
+  const _HeroCount({required this.value, required this.label});
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
       children: [
         Text(
           value,
           style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-            color: context.appInk,
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: context.appHeroInk,
             height: 1.1,
           ),
         ),
-        const SizedBox(height: 2),
+        const SizedBox(width: 6),
         Text(
           label,
           style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            color: context.appInkMuted,
+            fontSize: 12,
+            fontWeight: FontWeight.w400,
+            color: context.appHeroMuted,
+            height: 1.2,
           ),
         ),
       ],
@@ -834,73 +740,124 @@ class _HeroStat extends StatelessWidget {
   }
 }
 
-class _HeroDivider extends StatelessWidget {
-  const _HeroDivider();
+class _QuickActionsRow extends StatelessWidget {
+  final int resultCount;
+  final VoidCallback onBulkApply;
+  final VoidCallback onCheckResult;
+
+  const _QuickActionsRow({
+    required this.resultCount,
+    required this.onBulkApply,
+    required this.onCheckResult,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 28,
-      margin: const EdgeInsets.symmetric(horizontal: 12),
-      color: context.appBorder,
+    final resultSubtitle = resultCount == 0
+        ? 'No new results'
+        : resultCount == 1
+            ? '1 is new'
+            : '$resultCount are new';
+
+    final applyCard = _QuickActionCard(
+      icon: Icons.add_rounded,
+      title: 'Bulk apply',
+      subtitle: 'All accounts',
+      onTap: onBulkApply,
+    );
+    final resultCard = _QuickActionCard(
+      icon: Icons.check_rounded,
+      title: 'Check result',
+      subtitle: resultSubtitle,
+      onTap: onCheckResult,
+    );
+
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    if (textScale > 1.3 && screenWidth < 360) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          applyCard,
+          const SizedBox(height: 10),
+          resultCard,
+        ],
+      );
+    }
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: applyCard),
+          const SizedBox(width: 12),
+          Expanded(child: resultCard),
+        ],
+      ),
     );
   }
 }
 
-class _UpcomingIpoCard extends StatelessWidget {
-  final Ipo ipo;
-  const _UpcomingIpoCard({required this.ipo});
+class _QuickActionCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _QuickActionCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final openText = _dashShortDateFmt.format(ipo.openDate);
-    final closeText = _dashShortDateFmt.format(ipo.closeDate);
     return SurfaceCard(
-      radius: 16,
-      padding: const EdgeInsets.all(14),
+      radius: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      onTap: onTap,
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _SymbolBadge(
-            symbol: _symbolFor(ipo),
-            color: context.appWarning,
-            background: context.appWarningLight,
-            size: 44,
+          ExcludeSemantics(
+            child: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: context.appSurfaceAlt,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              alignment: Alignment.center,
+              child: Icon(icon, size: 20, color: context.appAccent),
+            ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  _cleanName(ipo.companyName),
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: context.appInk,
-                    height: 1.25,
-                  ),
+                  title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: context.appInk,
+                    height: 1.2,
+                  ),
                 ),
-                const SizedBox(height: 6),
-                StatusBadge(
-                  label: ipo.datesConfirmed
-                      ? 'Opens $openText'
-                      : 'Dates not announced',
-                  type: StatusType.warning,
-                  icon: Icons.event_outlined,
-                ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 2),
                 Text(
-                  ipo.datesConfirmed
-                      ? '${issueTypeLabel(ipo.type)} · closes $closeText'
-                      : issueTypeLabel(ipo.type),
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12,
                     color: context.appInkMuted,
-                    height: 1.35,
+                    height: 1.25,
                   ),
                 ),
               ],
@@ -912,110 +869,67 @@ class _UpcomingIpoCard extends StatelessWidget {
   }
 }
 
-class _IpoCard extends StatelessWidget {
-  final Ipo ipo;
+class _ViewAllLink extends StatelessWidget {
   final VoidCallback onTap;
 
-  const _IpoCard({required this.ipo, required this.onTap});
+  const _ViewAllLink({required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final hasDates = ipo.datesConfirmed;
-    final daysLeft = ipo.daysLeft;
-    final urgent = hasDates && ipo.closingUrgent;
-    final String urgencyLabel;
-    final StatusType urgencyType;
-    if (!hasDates) {
-      urgencyLabel = 'Open';
-      urgencyType = StatusType.info;
-    } else if (!urgent) {
-      urgencyLabel = '$daysLeft days left';
-      urgencyType = StatusType.neutral;
-    } else if (daysLeft <= 0) {
-      urgencyLabel = 'Closes today';
-      urgencyType = StatusType.error;
-    } else {
-      urgencyLabel = 'Closes tomorrow';
-      urgencyType = StatusType.warning;
-    }
-    final fmt = _dashIntFmt;
-
-    return SurfaceCard(
-      radius: 16,
-      padding: const EdgeInsets.all(14),
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(
+        foregroundColor: context.appAccent,
+        minimumSize: const Size(44, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _SymbolBadge(
-                symbol: _symbolFor(ipo),
-                color: context.appAccent,
-                background: context.appAccentLight,
-                size: 46,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _cleanName(ipo.companyName),
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                              color: context.appInk,
-                              height: 1.25,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 1),
-                          child: Icon(
-                            Icons.chevron_right_rounded,
-                            size: 18,
-                            color: context.appInkLight,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    StatusBadge(
-                      label: urgencyLabel,
-                      type: urgencyType,
-                      icon: Icons.schedule_rounded,
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${issueTypeLabel(ipo.type)} · Rs. ${_formatPrice(ipo.sharePrice)} · min Rs. ${fmt.format(ipo.minInvestment)}'
-                      '${hasDates ? '' : ' · dates not announced'}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: context.appInkMuted,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (hasDates) ...[
-            const SizedBox(height: 12),
-            _IpoTimeline(
-              openDate: ipo.openDate,
-              closeDate: ipo.closeDate,
-              urgent: urgent,
+          Text(
+            'View all',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: context.appAccent,
             ),
+          ),
+          const SizedBox(width: 2),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 16,
+            color: context.appAccent,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupedRowsCard extends StatelessWidget {
+  final List<Widget> children;
+
+  const _GroupedRowsCard({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return SurfaceCard(
+      radius: 18,
+      padding: EdgeInsets.zero,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 14,
+                endIndent: 14,
+                color: context.appBorder,
+              ),
+            children[i],
           ],
         ],
       ),
@@ -1023,132 +937,201 @@ class _IpoCard extends StatelessWidget {
   }
 }
 
-class _IpoTimeline extends StatelessWidget {
-  final DateTime openDate;
-  final DateTime closeDate;
-  final bool urgent;
-  const _IpoTimeline({
-    required this.openDate,
-    required this.closeDate,
-    required this.urgent,
+class _OpenIpoRow extends StatelessWidget {
+  final Ipo ipo;
+  final DateTime now;
+  final VoidCallback onTap;
+
+  const _OpenIpoRow({
+    required this.ipo,
+    required this.now,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final fmt = DateFormat('MMM d');
-    final closeColor = urgent ? context.appWarning : context.appInk;
+    final name = _cleanName(ipo.companyName);
+    final typeLabel = issueTypeLabel(ipo.type);
+    final hasDates = ipo.datesConfirmed;
+    final daysLeft = ipo.daysLeftAt(now);
+    final urgent = hasDates && daysLeft <= 1;
+    final String dateText;
+    if (!hasDates) {
+      dateText = 'Dates not announced';
+    } else if (daysLeft <= 0) {
+      dateText = 'Closes today';
+    } else if (daysLeft == 1) {
+      dateText = 'Closes tomorrow';
+    } else {
+      dateText = 'Closes ${_dashShortDateFmt.format(ipo.closeDate)}';
+    }
 
-    return Row(
-      children: [
-        _TimelineDot(color: context.appAccent),
-        const SizedBox(width: 6),
-        Text(
-          'Opened ${fmt.format(openDate)}',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w500,
-            color: context.appInkMuted,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Container(
-            height: 1,
-            color: context.appBorder,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          'Closes ${fmt.format(closeDate)}',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: closeColor,
-          ),
-        ),
-        const SizedBox(width: 6),
-        _TimelineDot(color: closeColor),
-      ],
+    final mutedStyle = TextStyle(
+      fontSize: 12,
+      color: context.appInkMuted,
+      height: 1.3,
     );
-  }
-}
+    final dateStyle = urgent
+        ? TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: context.appWarning,
+            height: 1.3,
+          )
+        : mutedStyle;
 
-class _TimelineDot extends StatelessWidget {
-  final Color color;
-  const _TimelineDot({required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 7,
-      height: 7,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-        border: Border.all(color: color.withValues(alpha: 0.25), width: 2),
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            SymbolTile(text: issueSymbol(ipo.symbol, ipo.companyName)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: context.appInk,
+                      height: 1.25,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        if (typeLabel.isNotEmpty)
+                          TextSpan(text: '$typeLabel • ', style: mutedStyle),
+                        TextSpan(text: dateText, style: dateStyle),
+                      ],
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Semantics(
+              button: true,
+              label: 'Apply for $name',
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: 44,
+                    minHeight: 44,
+                  ),
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: Material(
+                      color: context.appButton,
+                      borderRadius: BorderRadius.circular(14),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: onTap,
+                        splashColor: context.appOnButton.withValues(
+                          alpha: 0.14,
+                        ),
+                        highlightColor: context.appOnButton.withValues(
+                          alpha: 0.08,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 36),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            child: Center(
+                              widthFactor: 1,
+                              heightFactor: 1,
+                              child: Text(
+                                'Apply',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: context.appOnButton,
+                                  height: 1.1,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _ResultCard extends StatelessWidget {
+class _UpcomingIpoRow extends StatelessWidget {
   final Ipo ipo;
-  final VoidCallback onTap;
-  const _ResultCard({required this.ipo, required this.onTap});
+
+  const _UpcomingIpoRow({required this.ipo});
 
   @override
   Widget build(BuildContext context) {
-    return SurfaceCard(
-      radius: 16,
-      padding: const EdgeInsets.all(12),
-      onTap: onTap,
+    final typeLabel = issueTypeLabel(ipo.type);
+    final datePart = ipo.datesConfirmed
+        ? 'Opens ${_dashShortDateFmt.format(ipo.openDate)}'
+        : 'Dates not announced';
+    final subtitle =
+        typeLabel.isNotEmpty ? '$typeLabel • $datePart' : datePart;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(
         children: [
-          _SymbolBadge(
-            symbol: _symbolFor(ipo),
-            color: context.appSuccess,
-            background: context.appSuccessLight,
-            size: 42,
-          ),
+          SymbolTile(text: issueSymbol(ipo.symbol, ipo.companyName)),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
                   _cleanName(ipo.companyName),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 14,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     color: context.appInk,
                     height: 1.25,
                   ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 6),
-                const StatusBadge(
-                  label: 'Result announced',
-                  type: StatusType.success,
-                  icon: Icons.check_circle_rounded,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  issueTypeLabel(ipo.type),
                   style: TextStyle(
                     fontSize: 12,
                     color: context.appInkMuted,
-                    height: 1.35,
+                    height: 1.3,
                   ),
                 ),
               ],
             ),
-          ),
-          const SizedBox(width: 8),
-          Icon(
-            Icons.chevron_right_rounded,
-            size: 18,
-            color: context.appInkLight,
           ),
         ],
       ),
@@ -1156,85 +1139,68 @@ class _ResultCard extends StatelessWidget {
   }
 }
 
-class _SymbolBadge extends StatelessWidget {
-  final String symbol;
-  final Color color;
-  final Color background;
-  final double size;
-  const _SymbolBadge({
-    required this.symbol,
-    required this.color,
-    required this.background,
-    required this.size,
-  });
+class _ResultIpoRow extends StatelessWidget {
+  final Ipo ipo;
+  final VoidCallback onTap;
+
+  const _ResultIpoRow({required this.ipo, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(5),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(size * 0.3),
-        border: Border.all(color: color.withValues(alpha: 0.14)),
-      ),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Text(
-          symbol,
-          style: TextStyle(
-            fontSize: size * 0.27,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.3,
-            color: color,
-          ),
+    final typeLabel = issueTypeLabel(ipo.type);
+    final subtitle =
+        typeLabel.isNotEmpty ? '$typeLabel • Result out' : 'Result out';
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            SymbolTile(text: issueSymbol(ipo.symbol, ipo.companyName)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _cleanName(ipo.companyName),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: context.appInk,
+                      height: 1.25,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: context.appInkMuted,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              'Check',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: context.appAccent,
+              ),
+            ),
+          ],
         ),
       ),
-    );
-  }
-}
-
-class _CountPill extends StatelessWidget {
-  final int count;
-  const _CountPill({required this.count});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: context.appSurfaceAlt,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: context.appBorder),
-      ),
-      child: Text(
-        '$count',
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: context.appInkMuted,
-          height: 1.1,
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyPanel extends StatelessWidget {
-  final Widget child;
-  const _EmptyPanel({required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: context.appSurface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: context.appBorder),
-      ),
-      child: child,
     );
   }
 }
@@ -1242,29 +1208,30 @@ class _EmptyPanel extends StatelessWidget {
 class _ErrorState extends StatelessWidget {
   final String message;
   final VoidCallback onRetry;
+
   const _ErrorState({required this.message, required this.onRetry});
 
   @override
   Widget build(BuildContext context) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(32, 24, 32, 100),
+        padding: const EdgeInsets.fromLTRB(20, 32, 20, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 64,
-              height: 64,
+              width: 60,
+              height: 60,
               decoration: BoxDecoration(
                 color: context.appErrorLight,
-                shape: BoxShape.circle,
+                borderRadius: BorderRadius.circular(18),
                 border: Border.all(
                   color: context.appError.withValues(alpha: 0.2),
                 ),
               ),
               child: Icon(
                 Icons.cloud_off_rounded,
-                size: 28,
+                size: 26,
                 color: context.appError,
               ),
             ),
@@ -1272,8 +1239,8 @@ class _ErrorState extends StatelessWidget {
             Text(
               "Couldn't load IPOs",
               style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
                 color: context.appInk,
               ),
             ),
@@ -1331,38 +1298,108 @@ class _SkeletonLoaderState extends State<_SkeletonLoader>
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
-        final color = context.appBorder.withValues(
-          alpha: 0.55 + (_controller.value * 0.35),
+        final fill = context.appBorder.withValues(
+          alpha: 0.45 + (_controller.value * 0.35),
         );
-        Widget box({double? height, double? width, double radius = 16}) {
+        Widget bar({double? width, required double height, double radius = 8}) {
           return Container(
             width: width,
             height: height,
             decoration: BoxDecoration(
-              color: color,
+              color: fill,
               borderRadius: BorderRadius.circular(radius),
             ),
           );
         }
 
+        Widget skeletonRow({bool showButton = false}) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                bar(width: 38, height: 38, radius: 12),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      bar(width: 140, height: 14, radius: 6),
+                      const SizedBox(height: 6),
+                      bar(width: 100, height: 11, radius: 5),
+                    ],
+                  ),
+                ),
+                if (showButton) ...[
+                  const SizedBox(width: 10),
+                  bar(width: 64, height: 36, radius: 14),
+                ],
+              ],
+            ),
+          );
+        }
+
         return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              box(height: 156, radius: 20),
+              bar(height: 148, radius: 22),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(child: bar(height: 66, radius: 18)),
+                  const SizedBox(width: 12),
+                  Expanded(child: bar(height: 66, radius: 18)),
+                ],
+              ),
               const SizedBox(height: 24),
-              box(height: 12, width: 90, radius: 6),
+              bar(width: 148, height: 16, radius: 6),
               const SizedBox(height: 10),
-              for (int i = 0; i < 3; i++)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: box(height: 124),
+              SurfaceCard(
+                radius: 18,
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    skeletonRow(showButton: true),
+                    Divider(
+                      height: 1,
+                      thickness: 1,
+                      indent: 14,
+                      endIndent: 14,
+                      color: context.appBorder,
+                    ),
+                    skeletonRow(showButton: true),
+                    Divider(
+                      height: 1,
+                      thickness: 1,
+                      indent: 14,
+                      endIndent: 14,
+                      color: context.appBorder,
+                    ),
+                    skeletonRow(showButton: true),
+                  ],
                 ),
+              ),
+              const SizedBox(height: 24),
+              bar(width: 84, height: 16, radius: 6),
               const SizedBox(height: 10),
-              box(height: 12, width: 70, radius: 6),
-              const SizedBox(height: 10),
-              box(height: 74),
+              SurfaceCard(
+                radius: 18,
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    skeletonRow(),
+                    Divider(
+                      height: 1,
+                      thickness: 1,
+                      indent: 14,
+                      endIndent: 14,
+                      color: context.appBorder,
+                    ),
+                    skeletonRow(),
+                  ],
+                ),
+              ),
             ],
           ),
         );

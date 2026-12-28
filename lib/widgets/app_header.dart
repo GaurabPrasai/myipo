@@ -154,8 +154,10 @@ class PageTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasSubtitle = subtitle != null && subtitle!.isNotEmpty;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final row = Row(
+      crossAxisAlignment: hasSubtitle
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
       children: [
         Expanded(
           child: Column(
@@ -194,6 +196,11 @@ class PageTitle extends StatelessWidget {
           trailing!,
         ],
       ],
+    );
+    if (hasSubtitle) return row;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: row,
     );
   }
 }

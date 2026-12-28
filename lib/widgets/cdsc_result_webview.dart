@@ -103,14 +103,17 @@ class CdscResultWebViewState extends State<CdscResultWebView> {
     }
 
     if (_error != null) {
-      return EmptyState(
-        icon: Icons.wifi_off_rounded,
-        title: 'Portal unavailable',
-        subtitle: _error,
-        action: ElevatedButton.icon(
-          onPressed: reload,
-          icon: const Icon(Icons.refresh_rounded, size: 18),
-          label: const Text('Retry'),
+      return ColoredBox(
+        color: context.appSurface,
+        child: EmptyState(
+          icon: Icons.wifi_off_rounded,
+          title: 'Portal unavailable',
+          subtitle: _error,
+          action: ElevatedButton.icon(
+            onPressed: reload,
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Retry'),
+          ),
         ),
       );
     }
@@ -127,7 +130,10 @@ class CdscResultWebViewState extends State<CdscResultWebView> {
           ),
         Expanded(
           child: controller == null
-              ? const Center(child: AppSpinner(size: 28))
+              ? ColoredBox(
+                  color: context.appSurface,
+                  child: const Center(child: AppSpinner(size: 28)),
+                )
               : WebViewWidget(controller: controller),
         ),
       ],

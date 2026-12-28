@@ -7,7 +7,8 @@ import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/shared_widgets.dart';
 
-final DateFormat _calendarDateFmt = DateFormat('EEE, MMM d, yyyy');
+final DateFormat _calendarDateSameYearFmt = DateFormat('EEE, d MMM');
+final DateFormat _calendarDateWithYearFmt = DateFormat('EEE, d MMM yyyy');
 
 class CalendarScreen extends StatefulWidget {
   final StorageService storage;
@@ -29,7 +30,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     ('all', 'All'),
     ('ipo', 'IPOs'),
     ('holiday', 'Holidays'),
-    ('agm', 'Meetings / Book close'),
+    ('agm', 'Meetings / book close'),
     ('lock_in', 'Lock-in'),
   ];
 
@@ -99,14 +100,20 @@ class _CalendarScreenState extends State<CalendarScreen> {
     };
   }
 
+  String _formatDateHeading(DateTime date, int currentYear) {
+    return date.year == currentYear
+        ? _calendarDateSameYearFmt.format(date)
+        : _calendarDateWithYearFmt.format(date);
+  }
+
   @override
   Widget build(BuildContext context) {
     final visible = _filteredEvents;
-    final dateFmt = _calendarDateFmt;
+    final currentYear = DateTime.now().year;
 
-    final grouped = <String, List<CalendarEvent>>{};
+    final grouped = <DateTime, List<CalendarEvent>>{};
     for (final event in visible) {
-      final key = dateFmt.format(event.date);
+      final key = DateTime(event.date.year, event.date.month, event.date.day);
       grouped.putIfAbsent(key, () => []).add(event);
     }
 
@@ -122,11 +129,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
       ),
     };
 
+    final canPop = Navigator.of(context).canPop();
+
     return Scaffold(
       backgroundColor: context.appBg,
       appBar: AppBar(
-        titleSpacing: 4,
-        title: Text(_showPast ? 'Past events' : 'Calendar'),
+        titleSpacing: canPop ? 4 : 20,
+        title: Text(
+          _showPast ? 'Past events' : 'Calendar',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           TextButton(
             onPressed: () => setState(() => _showPast = !_showPast),
@@ -134,6 +147,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
           ),
           IconButton(
             tooltip: 'Refresh calendar',
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
             onPressed: _refreshing
                 ? null
                 : () => _loadCalendar(userInitiated: true),
@@ -141,6 +155,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 ? const AppSpinner(size: 18)
                 : const Icon(Icons.refresh_rounded, size: 20),
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: RefreshIndicator(
@@ -152,47 +167,44 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
                   0,
-                  4,
+                  8,
                   0,
-                  32 + MediaQuery.paddingOf(context).bottom,
+                  28 + MediaQuery.paddingOf(context).bottom,
                 ),
                 children: [
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Row(
-                        children: [
-                          for (int i = 0; i < _filters.length; i++) ...[
-                            if (i > 0) const SizedBox(width: 8),
-                            _buildFilterChip(
-                              context,
-                              _filters[i].$1,
-                              _filters[i].$2,
-                            ),
-                          ],
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Row(
+                      children: [
+                        for (int i = 0; i < _filters.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 8),
+                          _buildFilterChip(
+                            context,
+                            _filters[i].$1,
+                            _filters[i].$2,
+                          ),
                         ],
-                      ),
+                      ],
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (_fromCache && !FeedService.instance.isConfigured) ...[
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 14),
                           const NoticeBanner(
                             icon: Icons.cloud_off_rounded,
                             message:
                                 'Live calendar updates are not available in this build.',
                           ),
                         ],
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 18),
                         if (visible.isEmpty)
                           SurfaceCard(
-                            radius: 16,
+                            radius: 18,
                             child: EmptyState(
                               compact: true,
                               icon: Icons.calendar_today_outlined,
@@ -203,20 +215,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
                         else
                           for (final entry in grouped.entries) ...[
                             Padding(
-                              padding: const EdgeInsets.only(bottom: 8, top: 6),
-                              child: Text(
-                                entry.key.toUpperCase(),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.9,
-                                  color: context.appInkMuted,
+                              padding: const EdgeInsets.only(bottom: 10, top: 8),
+                              child: SectionHeader(
+                                title: _formatDateHeading(
+                                  entry.key,
+                                  currentYear,
                                 ),
                               ),
                             ),
                             ...entry.value.map(
                               (event) => Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.only(bottom: 10),
                                 child: _EventCard(event: event),
                               ),
                             ),
@@ -232,21 +241,38 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   Widget _buildFilterChip(BuildContext context, String value, String label) {
     final selected = _filter == value;
-    return ChoiceChip(
-      label: Text(label),
+    final br = BorderRadius.circular(14);
+    return Semantics(
+      button: true,
       selected: selected,
-      showCheckmark: false,
-      materialTapTargetSize: MaterialTapTargetSize.padded,
-      onSelected: (_) => setState(() => _filter = value),
-      selectedColor: context.appAccentLight,
-      backgroundColor: context.appSurface,
-      side: BorderSide(
-        color: selected ? context.appAccent : context.appBorder,
-      ),
-      labelStyle: TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-        color: selected ? context.appAccent : context.appInkMuted,
+      child: Material(
+        color: selected ? context.appButton : context.appSurface,
+        borderRadius: br,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => setState(() => _filter = value),
+          borderRadius: br,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: br,
+              border: Border.all(
+                color: selected ? Colors.transparent : context.appBorder,
+              ),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: selected ? context.appOnButton : context.appInkMuted,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -297,15 +323,15 @@ class _EventCard extends StatelessWidget {
       ),
       'book_close' => (
         Icons.menu_book_outlined,
-        'Book Close',
+        'Book close',
         context.appAccent,
-        context.appAccentLight,
+        context.appSurfaceAlt,
       ),
       'agm' => (
         Icons.groups_outlined,
         'Annual general meeting',
         context.appAccent,
-        context.appAccentLight,
+        context.appSurfaceAlt,
       ),
       'lock_in' => (
         Icons.lock_open_rounded,
@@ -329,7 +355,7 @@ class _EventCard extends StatelessWidget {
         : null;
 
     return SurfaceCard(
-      radius: 14,
+      radius: 16,
       padding: const EdgeInsets.all(14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -339,9 +365,9 @@ class _EventCard extends StatelessWidget {
             height: 38,
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(11),
+              borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(icon, size: 18, color: color),
+            child: Icon(icon, size: 19, color: color),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -352,7 +378,7 @@ class _EventCard extends StatelessWidget {
                   event.title,
                   style: TextStyle(
                     fontSize: 14,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     color: context.appInk,
                   ),
                 ),
@@ -368,10 +394,10 @@ class _EventCard extends StatelessWidget {
                   ),
                 ],
                 if (!hideChips) ...[
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   Wrap(
                     spacing: 6,
-                    runSpacing: 4,
+                    runSpacing: 6,
                     children: [
                       TagChip(label: label, color: color, bgColor: bg),
                       if (event.symbol != null && event.symbol!.isNotEmpty)

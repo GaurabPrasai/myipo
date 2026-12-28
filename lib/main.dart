@@ -329,9 +329,18 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   }
 }
 
+typedef PushInitializer = Future<void> Function({
+  required void Function(PushDeepLink link) onDeepLink,
+});
+
 class MainShell extends StatefulWidget {
   final StorageService storage;
-  const MainShell({super.key, required this.storage});
+  final PushInitializer? initializePush;
+  const MainShell({
+    super.key,
+    required this.storage,
+    this.initializePush,
+  });
   @override
   State<MainShell> createState() => _MainShellState();
 }
@@ -344,6 +353,7 @@ class _MainShellState extends State<MainShell> {
 
   // Lazy-mount non-active tabs on first visit so cold start builds Home only.
   final List<Widget?> _tabs = List<Widget?>.filled(AppTab.count, null);
+  bool _usedDefaultPush = false;
 
   Widget _buildTab(int i) => switch (i) {
     AppTab.home => DashboardScreen(
@@ -421,12 +431,20 @@ class _MainShellState extends State<MainShell> {
   void initState() {
     super.initState();
     _ensureTab(AppTab.home);
-    PushService.instance.initialize(onDeepLink: _handlePushDeepLink);
+    final initializePush = widget.initializePush;
+    if (initializePush != null) {
+      initializePush(onDeepLink: _handlePushDeepLink);
+    } else {
+      _usedDefaultPush = true;
+      PushService.instance.initialize(onDeepLink: _handlePushDeepLink);
+    }
   }
 
   @override
   void dispose() {
-    PushService.instance.dispose();
+    if (_usedDefaultPush) {
+      PushService.instance.dispose();
+    }
     _applyIpoRequest.dispose();
     _resultTabRequest.dispose();
     super.dispose();
@@ -478,74 +496,78 @@ class _BottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      color: context.appBg,
-      child: SafeArea(
-        top: false,
-        minimum: const EdgeInsets.only(bottom: 12),
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 20),
-          height: 66,
-          padding: const EdgeInsets.all(6),
-          decoration: BoxDecoration(
-            color: context.appSurface,
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: context.appBorder),
-          ),
-          child: Row(
-            children: _items.map((item) {
-              final (tabIndex, icon, label) = item;
-              final active = current == tabIndex;
-              final fg = active ? context.appAccent : context.appInkMuted;
-              return Expanded(
-                child: Semantics(
-                  button: true,
-                  selected: active,
-                  label: label,
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: () => onTap(tabIndex),
-                      borderRadius: BorderRadius.circular(16),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutCubic,
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        decoration: BoxDecoration(
-                          color: active
-                              ? context.appSurfaceAlt
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(icon, size: 21, color: fg),
-                            const SizedBox(height: 3),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                label,
-                                maxLines: 1,
-                                softWrap: false,
-                                style: AppTheme.sans(
-                                  fontSize: 11,
-                                  height: 1.1,
-                                  fontWeight: active
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                  color: fg,
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.1,
+      child: Container(
+        color: context.appBg,
+        padding: const EdgeInsets.only(top: 8),
+        child: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.only(bottom: 12),
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 20),
+            height: 66,
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: context.appSurface,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: context.appBorder),
+            ),
+            child: Row(
+              children: _items.map((item) {
+                final (tabIndex, icon, label) = item;
+                final active = current == tabIndex;
+                final fg = active ? context.appAccent : context.appInkMuted;
+                return Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: active,
+                    label: label,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () => onTap(tabIndex),
+                        borderRadius: BorderRadius.circular(16),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutCubic,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          decoration: BoxDecoration(
+                            color: active
+                                ? context.appSurfaceAlt
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(icon, size: 21, color: fg),
+                              const SizedBox(height: 3),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  label,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: AppTheme.sans(
+                                    fontSize: 11,
+                                    height: 1.1,
+                                    fontWeight: active
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    color: fg,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              );
-            }).toList(),
+                );
+              }).toList(),
+            ),
           ),
         ),
       ),

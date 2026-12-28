@@ -27,6 +27,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _auth = LocalAuthentication();
   bool _biometricAvailable = false;
 
+  static const _themeModes = [
+    ThemeMode.system,
+    ThemeMode.light,
+    ThemeMode.dark,
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -124,25 +130,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: ctx.appSurface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-        title: Text(
-          'Clear All Data',
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w700,
-            color: ctx.appInk,
-          ),
-        ),
-        content: Text(
+        title: const Text('Clear all data'),
+        content: const Text(
           'This removes all accounts, trades, and settings from this device. This cannot be undone.',
-          style: TextStyle(
-            fontSize: 14,
-            height: 1.45,
-            color: ctx.appInkMuted,
-          ),
         ),
         actions: [
           TextButton(
@@ -209,16 +199,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final accountSummary = accountCount == 0
         ? 'No accounts added yet'
         : '$accountCount ${accountCount == 1 ? 'account' : 'accounts'} saved';
+    final selectedThemeIndex = switch (themeMode) {
+      ThemeMode.system => 0,
+      ThemeMode.light => 1,
+      ThemeMode.dark => 2,
+    };
+    final canPop = Navigator.of(context).canPop();
 
     return Scaffold(
       backgroundColor: context.appBg,
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(
+        titleSpacing: canPop ? 4 : 20,
+        title: const Text('Settings'),
+      ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          28 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           // ── Security summary header ─────────────────────────────────
           _SecuritySummaryCard(accountSummary: accountSummary),
-          const SizedBox(height: 18),
+          const SizedBox(height: 22),
 
           // ── Appearance ──────────────────────────────────────────────
           _Section(
@@ -239,52 +243,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : context.appWarning,
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 13),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<ThemeMode>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment<ThemeMode>(
-                        value: ThemeMode.system,
-                        label: Text('System', maxLines: 1, softWrap: false),
-                      ),
-                      ButtonSegment<ThemeMode>(
-                        value: ThemeMode.light,
-                        label: Text('Light', maxLines: 1, softWrap: false),
-                      ),
-                      ButtonSegment<ThemeMode>(
-                        value: ThemeMode.dark,
-                        label: Text('Dark', maxLines: 1, softWrap: false),
-                      ),
-                    ],
-                    selected: {themeMode},
-                    onSelectionChanged: (selected) {
-                      if (selected.isEmpty) return;
-                      _selectThemeMode(selected.first);
-                    },
-                    style: SegmentedButton.styleFrom(
-                      backgroundColor: context.appSurfaceAlt,
-                      foregroundColor: context.appInkMuted,
-                      selectedBackgroundColor: context.appAccentLight,
-                      selectedForegroundColor: context.appAccent,
-                      side: BorderSide(color: context.appBorder),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      minimumSize: const Size(0, 40),
-                      textStyle: AppTheme.sans(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                child: SegmentedTabs(
+                  labels: const ['System', 'Light', 'Dark'],
+                  selectedIndex: selectedThemeIndex,
+                  onChanged: (i) => _selectThemeMode(_themeModes[i]),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
 
           // ── Security ────────────────────────────────────────────────
           _Section(
@@ -292,7 +260,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               SettingsRow(
                 icon: Icons.fingerprint_rounded,
-                title: 'Biometric Lock',
+                title: 'Biometric lock',
                 subtitle: _biometricAvailable
                     ? (biometric
                           ? 'Locks when you leave the app'
@@ -312,7 +280,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
 
           // ── Notifications ────────────────────────────────────────────
           _Section(
@@ -320,7 +288,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               SettingsRow(
                 icon: Icons.notifications_outlined,
-                title: 'IPO Alerts',
+                title: 'IPO alerts',
                 subtitle: 'Openings, closings and results',
                 iconColor: context.appWarning,
                 onTap: () => _toggleNotifications(!notif),
@@ -330,10 +298,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               if (notif) ...[
-                const FlatDivider(indent: 64),
+                const FlatDivider(indent: 66, endIndent: 16),
                 SettingsRow(
                   icon: Icons.notifications_active_outlined,
-                  title: 'Reset Seen IPOs',
+                  title: 'Reset seen IPOs',
                   subtitle: 'Re-notify for all current open IPOs',
                   iconColor: context.appAccent,
                   onTap: () async {
@@ -350,7 +318,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
 
           // ── Data ────────────────────────────────────────────────────
           _Section(
@@ -358,14 +326,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               SettingsRow(
                 icon: Icons.delete_outline_rounded,
-                title: 'Clear All Data',
+                title: 'Clear all data',
                 subtitle: 'Remove all accounts, trades, and settings',
                 iconColor: context.appError,
                 onTap: _clearData,
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
 
           // ── About ───────────────────────────────────────────────────
           _Section(
@@ -377,7 +345,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: _appVersion,
                 iconColor: context.appInkMuted,
               ),
-              const FlatDivider(indent: 64),
+              const FlatDivider(indent: 66, endIndent: 16),
               const _PrivacyNote(),
             ],
           ),
@@ -394,30 +362,22 @@ class _SecuritySummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return HeroCard(
+      radius: 18,
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        gradient: context.appHeroGradient,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: context.appBorder),
-        boxShadow: context.appCardShadow,
-      ),
       child: Row(
         children: [
           Container(
-            width: 48,
-            height: 48,
+            width: 44,
+            height: 44,
             decoration: BoxDecoration(
-              color: context.appAccentLight,
-              borderRadius: BorderRadius.circular(15),
-              border: Border.all(
-                color: context.appAccent.withValues(alpha: 0.14),
-              ),
+              color: context.appHeroInk.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(
               Icons.shield_rounded,
-              size: 24,
-              color: context.appAccent,
+              size: 22,
+              color: context.appLime,
             ),
           ),
           const SizedBox(width: 12),
@@ -428,9 +388,9 @@ class _SecuritySummaryCard extends StatelessWidget {
                 Text(
                   'Saved on this phone, sent only to MeroShare',
                   style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: context.appInk,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: context.appHeroInk,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -439,7 +399,7 @@ class _SecuritySummaryCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.35,
-                    color: context.appInkMuted,
+                    color: context.appHeroMuted,
                   ),
                 ),
               ],
@@ -463,15 +423,15 @@ class _PrivacyNote extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 36,
-            height: 36,
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              color: context.appInkMuted.withValues(alpha: 0.11),
-              borderRadius: BorderRadius.circular(11),
+              color: context.appSurfaceAlt,
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(
               Icons.shield_outlined,
-              size: 18,
+              size: 19,
               color: context.appInkMuted,
             ),
           ),
@@ -517,20 +477,10 @@ class _Section extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Text(
-            title.toUpperCase(),
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 1.15,
-              color: context.appInkMuted,
-            ),
-          ),
-        ),
+        SectionHeader(title: title),
+        const SizedBox(height: 10),
         SurfaceCard(
-          radius: 16,
+          radius: 18,
           padding: EdgeInsets.zero,
           child: Column(children: children),
         ),
