@@ -17,7 +17,16 @@ const String _appVersion = String.fromEnvironment(
 
 class SettingsScreen extends StatefulWidget {
   final StorageService storage;
-  const SettingsScreen({super.key, required this.storage});
+
+  /// Replaces the push topic update in tests; null uses [PushService].
+  @visibleForTesting
+  final Future<void> Function(bool enabled)? setAlertsEnabled;
+
+  const SettingsScreen({
+    super.key,
+    required this.storage,
+    this.setAlertsEnabled,
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -26,6 +35,9 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final _auth = LocalAuthentication();
   bool _biometricAvailable = false;
+
+  /// The alerts value being saved, or null when idle.
+  bool? _savingAlerts;
 
   static const _themeModes = [
     ThemeMode.system,
@@ -90,6 +102,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _toggleNotifications(bool v) async {
+    // Topic updates can take several seconds, so ignore taps until it is done.
+    if (_savingAlerts != null) return;
+    setState(() => _savingAlerts = v);
+    try {
+      await _saveNotifications(v);
+    } finally {
+      if (mounted) setState(() => _savingAlerts = null);
+    }
+  }
+
+  Future<void> _saveNotifications(bool v) async {
     if (v) {
       final granted = await NotificationService.instance.requestPermission();
       if (!granted) {
@@ -103,7 +126,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     }
     try {
-      await PushService.instance.setAlertsEnabled(v);
+      await (widget.setAlertsEnabled ??
+          PushService.instance.setAlertsEnabled)(v);
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -289,13 +313,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SettingsRow(
                 icon: Icons.notifications_outlined,
                 title: 'IPO alerts',
-                subtitle: 'Openings, closings and results',
+                subtitle: switch (_savingAlerts) {
+                  true => 'Turning on…',
+                  false => 'Turning off…',
+                  null => 'Openings, closings and results',
+                },
                 iconColor: context.appWarning,
-                onTap: () => _toggleNotifications(!notif),
-                trailing: Switch(
-                  value: notif,
-                  onChanged: _toggleNotifications,
-                ),
+                onTap: _savingAlerts == null
+                    ? () => _toggleNotifications(!notif)
+                    : null,
+                trailing: _savingAlerts == null
+                    ? Switch(value: notif, onChanged: _toggleNotifications)
+                    : const SizedBox(
+                        width: 60,
+                        height: 48,
+                        child: Center(child: AppSpinner()),
+                      ),
               ),
             ],
           ),
