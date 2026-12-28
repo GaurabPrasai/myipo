@@ -12,6 +12,7 @@ import '../services/ipo_api_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_header.dart';
+import '../widgets/bank_balance_sheet.dart';
 import '../widgets/shared_widgets.dart';
 
 final NumberFormat _moneyFormat = NumberFormat('#,##0');
@@ -86,6 +87,23 @@ _AccountIssue? _accountIssueFor(Account account) {
   return null;
 }
 
+/// An account whose entered bank balance does not cover its application.
+typedef _LowBalance = ({Account account, double available, double shortfall});
+
+String _lowBalanceMessage(List<_LowBalance> low) {
+  final lines = [
+    for (final item in low.take(3))
+      '${item.account.name} has ${_money(item.available)}, '
+          'needs ${_money(item.shortfall)} more.',
+    if (low.length > 3) 'And ${low.length - 3} more.',
+  ];
+  return lines.join('\n');
+}
+
+String _lowBalanceTitle(int count) => count == 1
+    ? 'Bank balance looks too low'
+    : 'Bank balance looks too low in $count accounts';
+
 bool _isEligible(Account account) => _accountIssueFor(account) == null;
 
 class BulkApplyScreen extends StatefulWidget {
@@ -138,6 +156,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
   bool _journalResultsRestored = false;
   late int _lastResetEpoch;
   late int _lastAccountsRevision;
+  late int _lastBankBalancesRevision;
   String? _lastApiAccountKey;
   Set<String> _knownEligibleIds = {};
 
@@ -170,6 +189,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
     _selectedAccounts.addAll(eligibleIds);
     _lastResetEpoch = widget.storage.dataResetEpoch;
     _lastAccountsRevision = widget.storage.accountsRevision;
+    _lastBankBalancesRevision = widget.storage.bankBalancesRevision;
     _lastApiAccountKey = _apiAccountKeyFor(_apiAccount);
     widget.storage.addListener(_onStorageChanged);
     widget.prefillIpo?.addListener(_handlePrefillRequest);
@@ -233,8 +253,15 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       return;
     }
 
+    final balancesRev = widget.storage.bankBalancesRevision;
+    final balancesChanged = balancesRev != _lastBankBalancesRevision;
+    _lastBankBalancesRevision = balancesRev;
+
     final accountsRev = widget.storage.accountsRevision;
-    if (accountsRev == _lastAccountsRevision) return;
+    if (accountsRev == _lastAccountsRevision) {
+      if (balancesChanged) setState(() {});
+      return;
+    }
     _lastAccountsRevision = accountsRev;
 
     final eligibleIds = _eligibleAccounts.map((a) => a.id).toSet();
@@ -365,6 +392,42 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
       }
       if (overrides.isEmpty) _kittaOverridesByIpo.remove(ipo.id);
     });
+  }
+
+  // ── Bank balance ──────────────────────────────────────────────────────────
+
+  /// Accounts whose entered balance is below the cost of applying for [ipo].
+  /// Accounts without an entered balance are never flagged.
+  List<_LowBalance> _lowBalances(Ipo ipo, List<Account> accounts) {
+    final low = <_LowBalance>[];
+    for (final account in accounts) {
+      final balance = widget.storage.getBankBalance(account.id);
+      if (balance == null) continue;
+      final shortfall = balance.shortfallFor(
+        ipo.id,
+        _effectiveKitta(account, ipo) * ipo.sharePrice,
+      );
+      if (shortfall > 0) {
+        low.add((
+          account: account,
+          available: balance.available,
+          shortfall: shortfall,
+        ));
+      }
+    }
+    return low;
+  }
+
+  Future<void> _holdBalance(Account account, Ipo ipo, int kitta) async {
+    try {
+      await widget.storage.holdBankBalance(
+        account.id,
+        ipo.id,
+        kitta * ipo.sharePrice,
+      );
+    } catch (_) {
+      // The application itself succeeded; a stale balance must not hide that.
+    }
   }
 
   // ── Loading ───────────────────────────────────────────────────────────────
@@ -600,6 +663,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
         ipo: ipo,
         accounts: accounts,
         kittaFor: (account) => _effectiveKitta(account, ipo),
+        lowBalances: _lowBalances(ipo, accounts),
       ),
     );
     if (confirmed != true || !mounted) return;
@@ -651,6 +715,11 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
         setState(() => _activeAccountId = account.id);
       },
       onResult: (account, result) {
+        if (result.success) {
+          unawaited(
+            _holdBalance(account, ipo, _effectiveKitta(account, ipo)),
+          );
+        }
         if (!mounted) return;
         setState(() {
           _results[account.id] = result;
@@ -1307,6 +1376,11 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
               selectedIpo.sharePrice
         : null;
 
+    final lowBalances = selectedIpo == null || _applyBlocking
+        ? const <_LowBalance>[]
+        : _lowBalances(selectedIpo, selectedAccounts);
+    final lowBalanceIds = lowBalances.map((item) => item.account.id).toSet();
+
     final summary = _accountsSummary(accounts);
     final picks = accounts.map((account) {
       final issue = _accountIssueFor(account);
@@ -1321,6 +1395,7 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
         note: issue == null && hasOverride
             ? '${_effectiveKitta(account, selectedIpo)} units'
             : null,
+        warning: lowBalanceIds.contains(account.id) ? 'Low balance' : null,
       );
     }).toList();
 
@@ -1480,6 +1555,35 @@ class _BulkApplyScreenState extends State<BulkApplyScreen>
                   ),
                 ),
         ),
+        if (lowBalances.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          NoticeBanner(
+            icon: Icons.account_balance_wallet_outlined,
+            color: context.appWarning,
+            background: context.appWarningLight,
+            title: _lowBalanceTitle(lowBalances.length),
+            message: _lowBalanceMessage(lowBalances),
+            // Updates the first listed account; once it is fixed the banner
+            // moves on to the next one.
+            action: TextButton(
+              onPressed: () => showBankBalanceSheet(
+                context,
+                storage: widget.storage,
+                account: lowBalances.first.account,
+              ),
+              style: TextButton.styleFrom(
+                foregroundColor: context.appWarning,
+                minimumSize: const Size(44, 44),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('Update'),
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
       ],
     ];
@@ -2943,11 +3047,13 @@ class _ConfirmSheet extends StatelessWidget {
   final Ipo ipo;
   final List<Account> accounts;
   final int Function(Account) kittaFor;
+  final List<_LowBalance> lowBalances;
 
   const _ConfirmSheet({
     required this.ipo,
     required this.accounts,
     required this.kittaFor,
+    required this.lowBalances,
   });
 
   @override
@@ -3070,6 +3176,18 @@ class _ConfirmSheet extends StatelessWidget {
                               fontWeight: FontWeight.w500,
                               color: context.appAccent,
                             ),
+                          ),
+                        ],
+                        if (lowBalances.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          NoticeBanner(
+                            icon: Icons.account_balance_wallet_outlined,
+                            color: context.appWarning,
+                            background: context.appWarningLight,
+                            title: _lowBalanceTitle(lowBalances.length),
+                            message:
+                                '${_lowBalanceMessage(lowBalances)}\n'
+                                'The bank may reject these applications.',
                           ),
                         ],
                         const SizedBox(height: 18),

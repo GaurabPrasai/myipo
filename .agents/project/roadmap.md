@@ -73,9 +73,9 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
 - [ ] **Account health & EDIS**
   - MeroShare / Demat / Password expiry countdowns + in-app `POST /meroShare/changePassword/` (enforcing MeroShare rules).
   - **EDIS Center** (`GET /EDIS/statusName/`, `POST /EDIS/transfer/active/`, `/report/search/`) with local settlement deadline reminders.
-- [ ] **Portfolio sync, C-ASBA balance & encrypted backup**
+- [ ] **Portfolio sync, C-ASBA balance & encrypted backup** *(balance warnings done, rest open)*
   - Sync real holdings via `POST /meroShareView/myPortfolio/` + WACC/CGT calculators.
-  - Optional per-account C-ASBA bank balance tracker for pre-apply sufficiency warnings.
+  - **Done:** optional per-account C-ASBA bank balance (`BankBalance`, encrypted). MeroShare exposes no balance, so the user types it in on the Accounts tab. Bulk Apply warns, without blocking, when it does not cover the selected units, and each successful application is held against it until a new balance is entered.
   - Passphrase-encrypted local backup/restore (`PBKDF2`/`Argon2id` + `AES-256-GCM` JSON export) + CSV family BOID import/export.
 - [ ] **Home-screen widget (`home_widget`)**
   - Compact `Open Now & Upcoming IPOs` Android widget powered by cached `/v1/issues` (zero credentials needed).

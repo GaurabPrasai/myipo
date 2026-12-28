@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/account.dart';
 import '../models/apply_journal.dart';
+import '../models/bank_balance.dart';
 import '../models/calendar_event.dart';
 import '../models/guest_boid.dart';
 import '../models/ipo.dart';
@@ -42,20 +43,24 @@ class StorageService extends ChangeNotifier {
   static const _secretKeyPrefix = 'myipo_account_secret_';
   static const _guestBoidsKey = 'myipo_guest_boids_v1';
   static const _applyJournalKey = 'myipo_apply_journal';
+  static const _bankBalancesKey = 'myipo_bank_balances_v1';
 
   static StorageService? _instance;
   late SharedPreferences _prefs;
   late FlutterSecureStorage _secure;
   List<Account> _accounts = [];
   List<GuestBoid> _guestBoids = [];
+  Map<String, BankBalance> _bankBalances = {};
   int _accountsRevision = 0;
   int _guestBoidsRevision = 0;
   int _tradesRevision = 0;
+  int _bankBalancesRevision = 0;
   int _dataResetEpoch = 0;
 
   int get accountsRevision => _accountsRevision;
   int get guestBoidsRevision => _guestBoidsRevision;
   int get tradesRevision => _tradesRevision;
+  int get bankBalancesRevision => _bankBalancesRevision;
   int get dataResetEpoch => _dataResetEpoch;
 
   StorageService._();
@@ -67,6 +72,7 @@ class StorageService extends ChangeNotifier {
       _instance!._secure = const FlutterSecureStorage();
       await _instance!._loadAccounts();
       await _instance!._loadGuestBoids();
+      await _instance!._loadBankBalances();
     }
     return _instance!;
   }
@@ -82,6 +88,7 @@ class StorageService extends ChangeNotifier {
     service._secure = secure;
     await service._loadAccounts();
     await service._loadGuestBoids();
+    await service._loadBankBalances();
     return service;
   }
 
@@ -215,6 +222,9 @@ class StorageService extends ChangeNotifier {
   Future<void> deleteAccount(String id) async {
     _accounts.removeWhere((a) => a.id == id);
     await _deleteSecret(id);
+    try {
+      await deleteBankBalance(id);
+    } catch (_) {}
     await _persistAccounts();
     _accountsRevision++;
     notifyListeners();
@@ -294,6 +304,64 @@ class StorageService extends ChangeNotifier {
     }
     _guestBoids = next;
     _guestBoidsRevision++;
+    notifyListeners();
+  }
+
+  // ── Bank balances (encrypted local storage only) ──────────────────────────
+
+  Future<void> _loadBankBalances() async {
+    try {
+      final raw = await _secure.read(key: _bankBalancesKey);
+      final decoded = raw == null || raw.isEmpty ? null : jsonDecode(raw);
+      _bankBalances = {
+        if (decoded is Map)
+          for (final entry in decoded.entries)
+            '${entry.key}': ?BankBalance.tryParse(entry.value),
+      };
+    } catch (_) {
+      _bankBalances = {};
+    }
+  }
+
+  BankBalance? getBankBalance(String accountId) => _bankBalances[accountId];
+
+  Future<void> saveBankBalance(String accountId, BankBalance balance) =>
+      _writeBankBalances({..._bankBalances, accountId: balance});
+
+  Future<void> deleteBankBalance(String accountId) async {
+    if (!_bankBalances.containsKey(accountId)) return;
+    await _writeBankBalances({..._bankBalances}..remove(accountId));
+  }
+
+  /// Records money blocked by a successful application. Does nothing when no
+  /// balance was entered for the account.
+  Future<void> holdBankBalance(
+    String accountId,
+    String ipoId,
+    double amount,
+  ) async {
+    final current = _bankBalances[accountId];
+    if (current == null || amount <= 0) return;
+    await saveBankBalance(accountId, current.withHold(ipoId, amount));
+  }
+
+  Future<void> _writeBankBalances(Map<String, BankBalance> next) async {
+    try {
+      if (next.isEmpty) {
+        await _secure.delete(key: _bankBalancesKey);
+      } else {
+        await _secure.write(
+          key: _bankBalancesKey,
+          value: jsonEncode(next.map((id, b) => MapEntry(id, b.toJson()))),
+        );
+      }
+    } catch (_) {
+      throw const SecureStorageException(
+        'Could not save the bank balance securely on this device. Please try again.',
+      );
+    }
+    _bankBalances = next;
+    _bankBalancesRevision++;
     notifyListeners();
   }
 
@@ -529,8 +597,13 @@ class StorageService extends ChangeNotifier {
     try {
       await _secure.delete(key: _guestBoidsKey);
     } catch (_) {}
+    try {
+      await _secure.delete(key: _bankBalancesKey);
+    } catch (_) {}
     await clearApplyJournal();
     _accounts = [];
+    _bankBalances = {};
+    _bankBalancesRevision++;
     _guestBoids = [];
     await _prefs.clear();
     _accountsRevision++;

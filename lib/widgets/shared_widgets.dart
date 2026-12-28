@@ -799,12 +799,16 @@ class AccountPick {
   final String? problem;
   final String? note;
 
+  /// Shown in the warning color without blocking selection.
+  final String? warning;
+
   const AccountPick({
     required this.id,
     required this.name,
     required this.selected,
     this.problem,
     this.note,
+    this.warning,
   });
 }
 
@@ -1036,8 +1040,10 @@ class _AccountPickCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final problem = pick.problem?.trim();
     final hasProblem = problem != null && problem.isNotEmpty;
-    final note = pick.note?.trim();
-    final hasNote = !hasProblem && note != null && note.isNotEmpty;
+    final warning = pick.warning?.trim() ?? '';
+    final hasWarning = warning.isNotEmpty;
+    final note = [?pick.note?.trim(), if (hasWarning) warning].join(' · ');
+    final hasNote = !hasProblem && note.isNotEmpty;
     final selected = !hasProblem && pick.selected;
     final br = BorderRadius.circular(14);
     final semanticsLabel = hasProblem
@@ -1115,7 +1121,9 @@ class _AccountPickCard extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 11.5,
                               height: 1.25,
-                              color: context.appInkMuted,
+                              color: hasWarning
+                                  ? context.appWarning
+                                  : context.appInkMuted,
                             ),
                           ),
                         ],

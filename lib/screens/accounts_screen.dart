@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/account.dart';
+import '../models/bank_balance.dart';
 import '../services/ipo_api_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/account_form_sheet.dart';
 import '../widgets/app_header.dart';
+import '../widgets/bank_balance_sheet.dart';
 import '../widgets/shared_widgets.dart';
 
 class AccountsScreen extends StatefulWidget {
@@ -20,6 +22,7 @@ class _AccountsScreenState extends State<AccountsScreen>
     with AutomaticKeepAliveClientMixin {
   List<Account> _accounts = [];
   late int _lastAccountsRevision;
+  late int _lastBankBalancesRevision;
   late int _lastResetEpoch;
 
   @override
@@ -29,6 +32,7 @@ class _AccountsScreenState extends State<AccountsScreen>
   void initState() {
     super.initState();
     _lastAccountsRevision = widget.storage.accountsRevision;
+    _lastBankBalancesRevision = widget.storage.bankBalancesRevision;
     _lastResetEpoch = widget.storage.dataResetEpoch;
     widget.storage.addListener(_onStorageChanged);
     _reload();
@@ -43,12 +47,15 @@ class _AccountsScreenState extends State<AccountsScreen>
   void _onStorageChanged() {
     if (!mounted) return;
     final accountsRev = widget.storage.accountsRevision;
+    final balancesRev = widget.storage.bankBalancesRevision;
     final resetEpoch = widget.storage.dataResetEpoch;
     if (accountsRev == _lastAccountsRevision &&
+        balancesRev == _lastBankBalancesRevision &&
         resetEpoch == _lastResetEpoch) {
       return;
     }
     _lastAccountsRevision = accountsRev;
+    _lastBankBalancesRevision = balancesRev;
     _lastResetEpoch = resetEpoch;
     _reload();
   }
@@ -86,6 +93,7 @@ class _AccountsScreenState extends State<AccountsScreen>
 
   Future<void> _delete(Account account) async {
     final originalIndex = _accounts.indexWhere((a) => a.id == account.id);
+    final balance = widget.storage.getBankBalance(account.id);
     IpoApiService.instance.invalidateToken(account);
     try {
       await widget.storage.deleteAccount(account.id);
@@ -114,6 +122,9 @@ class _AccountsScreenState extends State<AccountsScreen>
             onPressed: () async {
               try {
                 await widget.storage.saveAccount(account);
+                if (balance != null) {
+                  await widget.storage.saveBankBalance(account.id, balance);
+                }
                 if (originalIndex >= 0) {
                   final updated = List<Account>.of(
                     widget.storage.getAccounts(),
@@ -241,6 +252,12 @@ class _AccountsScreenState extends State<AccountsScreen>
                       account: a,
                       index: i,
                       onEdit: () => _openForm(a),
+                      balance: widget.storage.getBankBalance(a.id),
+                      onEditBalance: () => showBankBalanceSheet(
+                        context,
+                        storage: widget.storage,
+                        account: a,
+                      ),
                     ),
                   ),
                 );
@@ -393,10 +410,14 @@ class _AccountTile extends StatelessWidget {
   final Account account;
   final int index;
   final VoidCallback onEdit;
+  final BankBalance? balance;
+  final VoidCallback onEditBalance;
   const _AccountTile({
     required this.account,
     required this.index,
     required this.onEdit,
+    required this.balance,
+    required this.onEditBalance,
   });
 
   String _institutionLabel() {
@@ -543,6 +564,45 @@ class _AccountTile extends StatelessWidget {
                 ),
               ),
             ],
+            const SizedBox(height: 4),
+            InkWell(
+              key: ValueKey('bank_balance_${account.id}'),
+              onTap: onEditBalance,
+              borderRadius: BorderRadius.circular(10),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.account_balance_wallet_outlined,
+                      size: 16,
+                      color: balance == null
+                          ? context.appInkLight
+                          : context.appInkMuted,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        bankBalanceLabel(balance),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: context.appInkMuted,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: context.appInkLight,
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
       ),
