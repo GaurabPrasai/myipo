@@ -8,6 +8,7 @@ import '../models/account.dart';
 import '../models/apply_journal.dart';
 import '../models/calendar_event.dart';
 import '../models/guest_boid.dart';
+import '../models/holding.dart';
 import '../models/ipo.dart';
 import '../models/portfolio.dart';
 import 'backup_service.dart';
@@ -65,7 +66,6 @@ class StorageService extends ChangeNotifier {
   // Keys
   static const _accountsKey = 'nepse_accounts';
   static const _notifEnabledKey = 'notif_enabled';
-  static const _seenIpoIdsKey = 'seen_ipo_ids';
   static const _cachedOpenIposKey = 'cached_open_ipos';
   static const _cachedUpcomingIposKey = 'cached_upcoming_ipos';
   static const _cachedResultIposKey = 'cached_result_ipos';
@@ -81,12 +81,14 @@ class StorageService extends ChangeNotifier {
   static const _secretKeyPrefix = 'myipo_account_secret_';
   static const _guestBoidsKey = 'myipo_guest_boids_v1';
   static const _applyJournalKey = 'myipo_apply_journal';
+  static const _holdingsKey = 'myipo_holdings_v1';
 
   static StorageService? _instance;
   late SharedPreferences _prefs;
   late FlutterSecureStorage _secure;
   List<Account> _accounts = [];
   List<GuestBoid> _guestBoids = [];
+  Map<String, AccountHoldings> _holdings = {};
   int _accountsRevision = 0;
   int _guestBoidsRevision = 0;
   int _tradesRevision = 0;
@@ -106,6 +108,7 @@ class StorageService extends ChangeNotifier {
       _instance!._secure = const FlutterSecureStorage();
       await _instance!._loadAccounts();
       await _instance!._loadGuestBoids();
+      await _instance!._loadHoldings();
     }
     return _instance!;
   }
@@ -121,6 +124,7 @@ class StorageService extends ChangeNotifier {
     service._secure = secure;
     await service._loadAccounts();
     await service._loadGuestBoids();
+    await service._loadHoldings();
     return service;
   }
 
@@ -255,6 +259,15 @@ class StorageService extends ChangeNotifier {
     _accounts.removeWhere((a) => a.id == id);
     await _deleteSecret(id);
     await _persistAccounts();
+    if (_holdings.containsKey(id)) {
+      final next = Map.of(_holdings)..remove(id);
+      _holdings = next;
+      try {
+        await _writeHoldings(next);
+      } catch (_) {
+        // Orphaned rows are dropped the next time holdings load.
+      }
+    }
     _accountsRevision++;
     notifyListeners();
   }
@@ -372,20 +385,6 @@ class StorageService extends ChangeNotifier {
   String get preferredPayment => _prefs.getString(_paymentMethodKey) ?? '';
   Future<void> setPreferredPayment(String v) async {
     await _prefs.setString(_paymentMethodKey, v);
-    notifyListeners();
-  }
-
-  // ── Notification seen-IDs ──────────────────────────────────────────────────
-  Set<String> get seenIpoIds =>
-      (_prefs.getStringList(_seenIpoIdsKey) ?? []).toSet();
-  Future<void> markIpoSeen(String id) async {
-    final ids = seenIpoIds..add(id);
-    await _prefs.setStringList(_seenIpoIdsKey, ids.toList());
-    notifyListeners();
-  }
-
-  Future<void> clearSeenIpos() async {
-    await _prefs.remove(_seenIpoIdsKey);
     notifyListeners();
   }
 
@@ -524,6 +523,67 @@ class StorageService extends ChangeNotifier {
       list.map((x) => jsonEncode(x.toJson())).toList(),
     );
     _tradesRevision++;
+    notifyListeners();
+  }
+
+  // ── MeroShare holdings (encrypted local storage only) ──────────────────────
+
+  Future<void> _loadHoldings() async {
+    try {
+      final raw = await _secure.read(key: _holdingsKey);
+      if (raw == null || raw.isEmpty) return;
+      final rows = (jsonDecode(raw) as List).map(
+        (e) => AccountHoldings.fromJson(Map<String, dynamic>.from(e as Map)),
+      );
+      _holdings = {
+        for (final row in rows)
+          if (getAccount(row.accountId) != null) row.accountId: row,
+      };
+    } catch (_) {
+      _holdings = {};
+    }
+  }
+
+  Future<void> _writeHoldings(Map<String, AccountHoldings> next) =>
+      _secure.write(
+        key: _holdingsKey,
+        value: jsonEncode(next.values.map((h) => h.toJson()).toList()),
+      );
+
+  AccountHoldings? getHoldings(String accountId) => _holdings[accountId];
+
+  /// Saves a sync, keeping costs the user typed in. Does nothing if the
+  /// account was deleted while the sync was running.
+  Future<void> saveHoldings(AccountHoldings synced) =>
+      _putHoldings(synced.carryCostsFrom(_holdings[synced.accountId]));
+
+  /// Sets the user's own average cost for a share, or clears it with null.
+  Future<void> setManualWacc(
+    String accountId,
+    String symbol,
+    double? wacc,
+  ) async {
+    final current = _holdings[accountId];
+    if (current == null) return;
+    await _putHoldings(
+      current.withHoldings([
+        for (final h in current.holdings)
+          h.symbol == symbol ? h.withManualWacc(wacc) : h,
+      ]),
+    );
+  }
+
+  Future<void> _putHoldings(AccountHoldings row) async {
+    if (getAccount(row.accountId) == null) return;
+    final next = {..._holdings, row.accountId: row};
+    try {
+      await _writeHoldings(next);
+    } catch (_) {
+      throw const SecureStorageException(
+        'Could not save holdings securely on this device. Please try again.',
+      );
+    }
+    _holdings = next;
     notifyListeners();
   }
 
@@ -761,8 +821,12 @@ class StorageService extends ChangeNotifier {
     try {
       await _secure.delete(key: _guestBoidsKey);
     } catch (_) {}
+    try {
+      await _secure.delete(key: _holdingsKey);
+    } catch (_) {}
     await clearApplyJournal();
     _accounts = [];
+    _holdings = {};
     _guestBoids = [];
     await _prefs.clear();
     _accountsRevision++;

@@ -45,6 +45,12 @@ android {
         versionName = flutter.versionName
     }
 
+    androidResources {
+        // Drop library translations nobody here uses; other languages fall back
+        // to English, like the app's own text.
+        localeFilters += listOf("en", "ne", "hi")
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {

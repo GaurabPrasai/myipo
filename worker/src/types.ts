@@ -19,6 +19,8 @@ export interface NormalizedIssue {
   sharePrice: number;
   minShares: number;
   resultAvailable: boolean;
+  /** CDSC result ids merged into this issue, so alerts survive an id change. */
+  cdscResultIds?: string[];
   issueManager?: string;
   subscriptionRatio?: number;
 }

@@ -21,10 +21,9 @@ class NotificationService {
   bool _initialized = false;
   void Function(String? payload)? _onNotificationTap;
 
-  static const _ipoOpenChannel    = 'ipo_open';
   static const _ipoClosingChannel = 'ipo_closing';
   static const _resultChannel     = 'ipo_result';
-  static const _accentColor       = Color(0xFF2D5BE3);
+  static const _accentColor       = Color(0xFF0F6B41);
 
   Future<void> initialize({
     void Function(String? payload)? onNotificationTap,
@@ -33,7 +32,7 @@ class NotificationService {
       _onNotificationTap = onNotificationTap;
     }
     if (_initialized) return;
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const androidSettings = AndroidInitializationSettings('@drawable/ic_notification');
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
@@ -75,20 +74,6 @@ class NotificationService {
     } catch (_) {
       return false;
     }
-  }
-
-  Future<void> notifyNewIpo(Ipo ipo) async {
-    if (!_initialized) return;
-    final daysLeft = ipo.closeDate.difference(DateTime.now()).inDays;
-    final urgency  = daysLeft <= 1 ? 'Closes tomorrow!' : '$daysLeft days left';
-    await _show(
-      id: ipo.id.hashCode,
-      title: '${ipo.type} Open — ${ipo.symbol}',
-      body: '${ipo.companyName} · Rs. ${ipo.sharePrice.toStringAsFixed(0)} · $urgency',
-      channelId: _ipoOpenChannel, channelName: 'IPO Open Alerts',
-      channelDesc: 'Alerts when a new IPO opens',
-      importance: Importance.high, priority: Priority.high,
-    );
   }
 
   Future<void> notifyClosingSoon(Ipo ipo) async {
@@ -167,7 +152,7 @@ class NotificationService {
         channelId, channelName,
         channelDescription: channelDesc,
         importance: importance, priority: priority,
-        color: _accentColor, icon: '@mipmap/ic_launcher',
+        color: _accentColor, icon: '@drawable/ic_notification',
       ),
       iOS: DarwinNotificationDetails(
         presentAlert: true,

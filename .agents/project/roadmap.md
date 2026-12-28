@@ -57,12 +57,12 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
   - `GET /v1/calendar` — live ShareHub Nepal holidays merged with derived IPO open/close/book-close milestones (`47` events).
   - `GET /v1/market/ltp` — cached scrip LTP map for future portfolio P&L.
 - [x] **Cloudflare Cron -> FCM HTTP v1 push pipeline**
-  - Cron detects state transitions (`upcoming -> open`, `closes_in_24h` deduped, `result_published`) with cold-start guard and dispatches real RS256 OAuth2 FCM HTTP v1 topic messages (`ipo_open`, `ipo_closing`, `ipo_result`) with deep-link `{ type, issueId, symbol }`.
+  - Cron detects state transitions (`upcoming -> open`, `closes_in_24h`, `result_published`, each sent once per issue via the `alert_ledger:v1` KV record; last good copies of each source cover outages) with cold-start guard and dispatches real RS256 OAuth2 FCM HTTP v1 topic messages (`ipo_open`, `ipo_closing`, `ipo_result`) with deep-link `{ type, issueId, symbol }`.
   - Deployed to `https://myipo-api.gauravprasaigp.workers.dev` (KV `f46d5c4fd5d8459f89cbc63934ade8d8`).
 - [x] **Flutter FCM & Feed integration**
   - Integrated `firebase_core`, `firebase_messaging`, `com.google.gms.google-services`, `PushService`, `FeedService` (defaulting to live Worker URL), Dashboard Upcoming section, and `CalendarScreen`.
   - Original clean-room `myIpo` branding: royal blue `#3D5FE8` + emerald `#4CC38A` geometric rising-M logo, vector adaptive & Android 13 monochrome icons, light/dark splash screens, unified `myIpo` label, and `1024`/`512` masters under `branding/`.
-  - Perf & size polish: lazy-mounted `MainShell` tabs, cached `ThemeData`, hoisted `DateFormat`/`NumberFormat`, instant offline-seeded DP picker, and tightened ProGuard rules → **`18.47 MB`** `arm64-v8a` release APK (down 64% from `51.04 MB` universal APK), **`1535ms` cold start** (down from `2105ms`), **`4.69%` janky frames**. *Size since then:* the `arm64-v8a` release APK is now **`53.6 MB`** (Dec 2026); the bundled `13.6 MB` OCR model accounts for part of the increase.
+  - Perf & size polish: lazy-mounted `MainShell` tabs, cached `ThemeData`, hoisted `DateFormat`/`NumberFormat`, instant offline-seeded DP picker, and tightened ProGuard rules → **`18.47 MB`** `arm64-v8a` release APK (down 64% from `51.04 MB` universal APK), **`1535ms` cold start** (down from `2105ms`), **`4.69%` janky frames**. *Size since then:* the `arm64-v8a` release APK grew to `53.6 MB` (Dec 2026), nearly all of it the CAPTCHA reader: ONNX Runtime is `27.3 MB` and the OCR model `6.5 MB` inside the APK. Keeping only `en`/`ne`/`hi` library translations (`localeFilters`) brought it to **`53.3 MB`**. The OCR model stays as is by the owner's decision.
   - Verified via USB `adb` on `4a451da9` (Firebase init OK, zero crashes/R8/TLS errors, visual QA fixes landed for undated TBA issues, dark-mode accent contrast `#7B95FA`, upcoming-first Calendar, and adaptive icon padding).
 
 ---
@@ -73,8 +73,12 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
 - [ ] **Account health & EDIS**
   - MeroShare / Demat / Password expiry countdowns + in-app `POST /meroShare/changePassword/` (enforcing MeroShare rules).
   - **EDIS Center** (`GET /EDIS/statusName/`, `POST /EDIS/transfer/active/`, `/report/search/`) with local settlement deadline reminders.
-- [ ] **Portfolio sync, C-ASBA balance & encrypted backup**
-  - Sync real holdings via `POST /meroShareView/myPortfolio/` + WACC/CGT calculators.
+- [x] **Portfolio sync & calculators**
+  - Portfolio → MeroShare tab syncs holdings (`myPortfolio/`) and average costs (`myPurchase/waccReport/`) per account, stored encrypted on the device. Shares without a MeroShare cost accept a typed-in one.
+  - Once two or more accounts have shares, a row of names (Everyone, then each account) filters both Portfolio tabs.
+  - `ShareCalculatorScreen` works out WACC, selling charges, CGT by sale date and break-even price.
+  - MeroShare already returns last traded prices, so `/v1/market/ltp` stays unused.
+- [ ] **C-ASBA balance & encrypted backup**
   - Optional per-account C-ASBA bank balance tracker for pre-apply sufficiency warnings.
   - **Done:** passphrase-encrypted backup/restore of accounts, saved BOIDs and trades (`Argon2id` + `AES-256-GCM` JSON file) and CSV family BOID import/export, in Settings.
 - [ ] **Home-screen widget (`home_widget`)**
@@ -85,10 +89,12 @@ Work through sprints in order unless explicitly redirected. Mark items `[x]` and
   - Enabled R8 minification & resource shrinking with plugin keep rules in `android/app/proguard-rules.pro`.
   - Hardened `AppLockGate` with a 30s background grace timeout and re-auth before revealing passwords/PINs (Phase A).
   - Verified obfuscated release APK & AAB builds with `--obfuscate --split-debug-info=build/symbols` (gitignored).
-  - *Pre-publish TODO:* Generate real upload keystore (`android/key.properties` + `upload-keystore.jks`) and replace default Flutter launcher icons & splash screen with final `myipo` artwork before Play Store upload.
+  - *Pre-publish TODO:* Generate real upload keystore (`android/key.properties` + `upload-keystore.jks`) before Play Store upload.
 - [x] **Green redesign**
   - Every screen restyled to the green design, with the new tab order.
 - [x] **Automatic result checking by default**
   - "Check a BOID" runs the on-device bulk check automatically; the CDSC web page opens only for a manual check after automatic checking fails.
+- [x] **Logo in the green theme**
+  - Kept the rising-M logo and moved it from royal blue to hero green `#153F35` with a white and lime `#D4F46E` mark, across the launcher, notification, splash, app header, iOS, macOS, web and Windows icons. Vector master: `branding/myipo_icon.svg`.
 - [ ] **Future v2 candidates (keep out of MVP)**
   - Watchlist + custom price alerts (Worker Cron -> FCM), lightweight OHLCV charts (TradingView Lightweight Charts), dividend history & promoter lock-in tracker, optional Google Play Billing strictly for server-costly features.

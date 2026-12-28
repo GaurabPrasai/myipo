@@ -3,6 +3,7 @@
 Lightweight, **zero-credential** edge backend for `myipo`:
 - Serves normalized `GET /v1/issues`, `GET /v1/calendar`, and `GET /v1/market/ltp` from Cloudflare KV.
 - Runs a Cron Trigger every 15 minutes (`*/15 * * * *`) to refresh KV, detect issue transitions (`upcoming -> open`, `closes_in_24h`, `result_published`), and send **real FCM HTTP v1** topic notifications (`ipo_open`, `ipo_closing`, `ipo_result`) with `data: { type, issueId, symbol }`.
+- Sends each alert once per issue (`alert_ledger:v1`) and reuses the last good copy of a source (`source_primary:v1`, `source_cdsc:v1`) while it is down, so an outage never repeats alerts. The app itself sends no "IPO open" alerts.
 - Never accepts, stores, or forwards MeroShare passwords, CRNs, PINs, BOIDs, or JWTs.
 
 ## Local Development & Tests

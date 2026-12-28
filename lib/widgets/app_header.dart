@@ -3,6 +3,7 @@ import '../screens/calendar_screen.dart';
 import '../screens/settings_screen.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import 'app_logo_mark.dart';
 
 class AppHeader extends StatelessWidget implements PreferredSizeWidget {
   final StorageService storage;
@@ -32,20 +33,7 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
                       color: context.appHero,
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    padding: const EdgeInsets.all(3),
-                    alignment: Alignment.center,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        'm',
-                        style: AppTheme.sans(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
-                          height: 1.0,
-                          color: context.appHeroInk,
-                        ),
-                      ),
-                    ),
+                    child: const AppLogoMark(),
                   ),
                 ),
                 const SizedBox(width: 10),

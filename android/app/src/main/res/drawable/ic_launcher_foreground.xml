@@ -4,12 +4,13 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Scaled inside 66dp adaptive safe zone for comfortable breathing room on all OEM masks -->
+    <!-- Centred and kept within a 41dp circle, well inside the 66dp safe zone, because some phones crop tighter than the spec -->
     <group
         android:pivotX="54"
         android:pivotY="54"
-        android:scaleX="0.78"
-        android:scaleY="0.78">
+        android:scaleX="0.64"
+        android:scaleY="0.64"
+        android:translateX="1.28">
         <path
             android:pathData="M31,72 L31,42 L50,59 L69,36"
             android:strokeWidth="7.8"
@@ -27,11 +28,11 @@
         <path
             android:pathData="M73,72 L73,53"
             android:strokeWidth="7.8"
-            android:strokeColor="#4CC38A"
+            android:strokeColor="#D4F46E"
             android:strokeLineCap="round"
             android:fillColor="#00000000" />
         <path
             android:pathData="M50,72m-4.2,0a4.2,4.2 0,1 1,8.4 0a4.2,4.2 0,1 1,-8.4 0"
-            android:fillColor="#4CC38A" />
+            android:fillColor="#D4F46E" />
     </group>
 </vector>
