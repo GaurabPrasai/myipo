@@ -24,7 +24,7 @@ class NotificationService {
   static const _ipoOpenChannel    = 'ipo_open';
   static const _ipoClosingChannel = 'ipo_closing';
   static const _resultChannel     = 'ipo_result';
-  static const _accentColor       = Color(0xFF2D5BE3);
+  static const _accentColor       = Color(0xFF0F6B41);
 
   Future<void> initialize({
     void Function(String? payload)? onNotificationTap,
@@ -33,7 +33,7 @@ class NotificationService {
       _onNotificationTap = onNotificationTap;
     }
     if (_initialized) return;
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const androidSettings = AndroidInitializationSettings('@drawable/ic_notification');
     const iosSettings = DarwinInitializationSettings(
       requestAlertPermission: false,
       requestBadgePermission: false,
@@ -167,7 +167,7 @@ class NotificationService {
         channelId, channelName,
         channelDescription: channelDesc,
         importance: importance, priority: priority,
-        color: _accentColor, icon: '@mipmap/ic_launcher',
+        color: _accentColor, icon: '@drawable/ic_notification',
       ),
       iOS: DarwinNotificationDetails(
         presentAlert: true,

@@ -26,10 +26,10 @@
     <path
         android:pathData="M75,74 L75,54"
         android:strokeWidth="8"
-        android:strokeColor="#4CC38A"
+        android:strokeColor="#D4F46E"
         android:strokeLineCap="round"
         android:fillColor="#00000000" />
     <path
         android:pathData="M49,74m-4.5,0a4.5,4.5 0,1 1,9 0a4.5,4.5 0,1 1,-9 0"
-        android:fillColor="#4CC38A" />
+        android:fillColor="#D4F46E" />
 </vector>
