@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
+import 'app_tabs.dart';
 import 'models/ipo.dart';
 import 'services/ipo_api_service.dart';
 import 'services/push_service.dart';
@@ -13,7 +14,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/accounts_screen.dart';
 import 'screens/bulk_apply_screen.dart';
 import 'screens/bulk_result_screen.dart';
-import 'screens/settings_screen.dart';
+import 'screens/portfolio_screen.dart';
 import 'theme/app_theme.dart';
 
 void main() async {
@@ -160,8 +161,8 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
             ? Brightness.light
             : Brightness.dark,
         systemNavigationBarColor: brightness == Brightness.dark
-            ? AppTheme.darkSurface
-            : AppTheme.surface,
+            ? AppTheme.darkBg
+            : AppTheme.bg,
         systemNavigationBarIconBrightness: brightness == Brightness.dark
             ? Brightness.light
             : Brightness.dark,
@@ -264,25 +265,22 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
                     width: 76,
                     height: 76,
                     decoration: BoxDecoration(
-                      color: context.appAccentLight,
+                      color: context.appHero,
                       borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: context.appAccent.withValues(alpha: 0.16),
-                      ),
                     ),
                     child: Icon(
                       Icons.fingerprint_rounded,
                       size: 38,
-                      color: context.appAccent,
+                      color: context.appLime,
                     ),
                   ),
                   const SizedBox(height: 22),
                   Text(
                     'App locked',
                     style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.3,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.4,
                       color: context.appInk,
                     ),
                   ),
@@ -303,18 +301,18 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
                     child: ElevatedButton.icon(
                       onPressed: _authenticating ? null : _unlock,
                       style: ElevatedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(52),
+                        minimumSize: const Size(64, 50),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(14),
                         ),
                       ),
                       icon: _authenticating
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 16,
                               height: 16,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
-                                color: Colors.white,
+                                color: context.appOnButton,
                               ),
                             )
                           : const Icon(Icons.lock_open_rounded, size: 18),
@@ -339,39 +337,39 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
-  int _index = 0;
+  int _index = AppTab.home;
   final ValueNotifier<Ipo?> _applyIpoRequest = ValueNotifier<Ipo?>(null);
   final ValueNotifier<ResultTabRequest?> _resultTabRequest =
       ValueNotifier<ResultTabRequest?>(null);
 
-  // Lazy-mount non-active tabs on first visit so cold start builds Overview only.
-  final List<Widget?> _tabs = List<Widget?>.filled(5, null);
+  // Lazy-mount non-active tabs on first visit so cold start builds Home only.
+  final List<Widget?> _tabs = List<Widget?>.filled(AppTab.count, null);
 
   Widget _buildTab(int i) => switch (i) {
-    0 => DashboardScreen(
+    AppTab.home => DashboardScreen(
       storage: widget.storage,
       onNavigate: _setIndex,
       onOpenIpo: _openIpoForApply,
       onOpenResult: _openResultFromDashboard,
     ),
-    1 => BulkApplyScreen(
+    AppTab.apply => BulkApplyScreen(
       storage: widget.storage,
       prefillIpo: _applyIpoRequest,
-      onAddAccount: () => _setIndex(3),
+      onAddAccount: () => _setIndex(AppTab.accounts),
     ),
-    2 => BulkResultScreen(
+    AppTab.results => BulkResultScreen(
       storage: widget.storage,
       tabRequest: _resultTabRequest,
     ),
-    3 => AccountsScreen(storage: widget.storage),
-    _ => SettingsScreen(storage: widget.storage),
+    AppTab.portfolio => PortfolioScreen(storage: widget.storage),
+    _ => AccountsScreen(storage: widget.storage),
   };
 
   Widget _ensureTab(int i) => _tabs[i] ??= _buildTab(i);
 
   void _openIpoForApply(Ipo ipo) {
     _applyIpoRequest.value = ipo;
-    _setIndex(1);
+    _setIndex(AppTab.apply);
   }
 
   void _openResultFromDashboard([Ipo? ipo]) {
@@ -384,7 +382,7 @@ class _MainShellState extends State<MainShell> {
       issueSymbol: ipo?.symbol,
       companyName: ipo?.companyName,
     );
-    _setIndex(2);
+    _setIndex(AppTab.results);
   }
 
   void _handlePushDeepLink(PushDeepLink link) {
@@ -398,7 +396,7 @@ class _MainShellState extends State<MainShell> {
         guestIssueId: link.issueId.isNotEmpty ? link.issueId : null,
         issueSymbol: link.symbol.isNotEmpty ? link.symbol : null,
       );
-      _setIndex(2);
+      _setIndex(AppTab.results);
       return;
     }
 
@@ -415,14 +413,14 @@ class _MainShellState extends State<MainShell> {
     if (match != null) {
       _openIpoForApply(match);
     } else {
-      _setIndex(1);
+      _setIndex(AppTab.apply);
     }
   }
 
   @override
   void initState() {
     super.initState();
-    _ensureTab(0);
+    _ensureTab(AppTab.home);
     PushService.instance.initialize(onDeepLink: _handlePushDeepLink);
   }
 
@@ -437,15 +435,15 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: _index == 0,
+      canPop: _index == AppTab.home,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _setIndex(0);
+        if (!didPop) _setIndex(AppTab.home);
       },
       child: Scaffold(
         body: IndexedStack(
           index: _index,
           children: List<Widget>.generate(
-            5,
+            AppTab.count,
             (i) => _tabs[i] ?? const SizedBox.shrink(),
           ),
         ),
@@ -471,122 +469,83 @@ class _BottomNav extends StatelessWidget {
   const _BottomNav({required this.current, required this.onTap});
 
   static const _items = [
-    (Icons.grid_view_rounded, Icons.grid_view_rounded, 'Overview'),
-    (Icons.send_outlined, Icons.send_rounded, 'Apply'),
-    (Icons.checklist_rounded, Icons.checklist_rounded, 'Results'),
-    (Icons.person_outline_rounded, Icons.person_rounded, 'Accounts'),
-    (Icons.settings_outlined, Icons.settings_rounded, 'Settings'),
+    (AppTab.home, Icons.home_outlined, 'Home'),
+    (AppTab.apply, Icons.add_rounded, 'Apply'),
+    (AppTab.results, Icons.check_rounded, 'Results'),
+    (AppTab.portfolio, Icons.bar_chart_rounded, 'Portfolio'),
+    (AppTab.accounts, Icons.people_outline_rounded, 'Accounts'),
   ];
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        color: context.appSurface,
-        border: Border(
-          top: BorderSide(color: context.appBorder, width: 0.7),
-        ),
-        boxShadow: context.isDark
-            ? null
-            : const [
-                BoxShadow(
-                  color: Color(0x0A1A1917),
-                  blurRadius: 18,
-                  offset: Offset(0, -6),
-                ),
-              ],
-      ),
+      color: context.appBg,
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          height: 64,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
-              children: _items.asMap().entries.map((e) {
-                final index = e.key;
-                final active = current == index;
-                final (inactiveIcon, activeIcon, label) = e.value;
-                return Expanded(
-                  child: Semantics(
-                    button: true,
-                    selected: active,
-                    label: label,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: () => onTap(index),
+        minimum: const EdgeInsets.only(bottom: 12),
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 20),
+          height: 66,
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            color: context.appSurface,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: context.appBorder),
+          ),
+          child: Row(
+            children: _items.map((item) {
+              final (tabIndex, icon, label) = item;
+              final active = current == tabIndex;
+              final fg = active ? context.appAccent : context.appInkMuted;
+              return Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: active,
+                  label: label,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () => onTap(tabIndex),
+                      borderRadius: BorderRadius.circular(16),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? context.appSurfaceAlt
+                              : Colors.transparent,
                           borderRadius: BorderRadius.circular(16),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            decoration: BoxDecoration(
-                              color: active
-                                  ? context.appAccentLight
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: active
-                                    ? context.appAccent.withValues(alpha: 0.14)
-                                    : Colors.transparent,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(icon, size: 21, color: fg),
+                            const SizedBox(height: 3),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: AppTheme.sans(
+                                  fontSize: 11,
+                                  height: 1.1,
+                                  fontWeight: active
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: fg,
+                                ),
                               ),
                             ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 180),
-                                  switchInCurve: Curves.easeOut,
-                                  switchOutCurve: Curves.easeIn,
-                                  transitionBuilder: (child, anim) =>
-                                      ScaleTransition(
-                                        scale: anim,
-                                        child: FadeTransition(
-                                          opacity: anim,
-                                          child: child,
-                                        ),
-                                      ),
-                                  child: Icon(
-                                    active ? activeIcon : inactiveIcon,
-                                    key: ValueKey('$index-$active'),
-                                    size: 21,
-                                    color: active
-                                        ? context.appAccent
-                                        : context.appInkMuted,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                AnimatedDefaultTextStyle(
-                                  duration: const Duration(milliseconds: 180),
-                                  style: AppTheme.sans(
-                                    fontSize: 10.5,
-                                    height: 1.1,
-                                    fontWeight: active
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                    color: active
-                                        ? context.appAccent
-                                        : context.appInkMuted,
-                                  ),
-                                  child: Text(
-                                    label,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    overflow: TextOverflow.fade,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                          ],
                         ),
                       ),
                     ),
                   ),
-                );
-              }).toList(),
-            ),
+                ),
+              );
+            }).toList(),
           ),
         ),
       ),

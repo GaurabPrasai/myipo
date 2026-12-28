@@ -7,7 +7,7 @@
     <!-- Rounded squircle badge -->
     <path
         android:pathData="M24,0 L84,0 Q108,0 108,24 L108,84 Q108,108 84,108 L24,108 Q0,108 0,84 L0,24 Q0,0 24,0 Z"
-        android:fillColor="#3D5FE8" />
+        android:fillColor="#153F35" />
     <!-- Geometric "M" ascending into a rising arrow -->
     <path
         android:pathData="M28,74 L28,40 L49,59 L70,33"
